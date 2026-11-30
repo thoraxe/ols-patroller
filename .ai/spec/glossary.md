@@ -44,6 +44,17 @@ redefined here.
   Required on Watch-list entries, optional in the Anomaly log, and
   guard-bounded: a valid recheck is a command the guard would accept, never
   refuse (ADR 0013).
+- **Runbook index** — the operator-supplied curated file (#41, `runbooks.md`):
+  YAML records with `id`, `title`, `url`, a one-line summary, and symptom tags
+  (`alert`, `reason`, `kind`, `phase`, `component`). The process renders it to
+  `/runbooks.md` in the agent's in-memory state; the model reads candidate
+  references only, never a runbook body. Opt-in via `PATROL_RUNBOOK_INDEX`;
+  the wiki links out (ADR 0043).
+- **Runbook reference** — the optional `runbook: <url>` pair on an entry
+  metadata line (#41, `wiki-memory.md` rule 12d): the cached link from a wiki
+  entry to the operator's runbook for that condition. The validator judges its
+  form only. The patroller never fetches or inlines it. The model writes the
+  pair; the process never stamps it.
 - **`verified_patrol`** — the process-stamped pair on an entry metadata line
   (#7): the frontmatter `patrol_count` of the accepted write that last
   verified the entry (the write where its `last_verified` last advanced). The
@@ -290,7 +301,8 @@ redefined here.
   spoke push/hub read; #86: anomaly-log character cap; #87:
   process-generated topology diagram; #106: the empty-wiki reason names bound
   truncation; #119: a patrol that fails before its report notifies),
-  future (#12, #14–#16, #31, #41). Plans live
+  future (#12, #14–#16, #31); #41 (runbook references, stage 1)
+  lands in v0.4.1. Plans live
   in GitHub issues; #9/#11 were promoted into v0.1 (#9's original dedup scope
   later moved to #35) and #20 slotted into v0.2
   after the first in-cluster acceptance run (PR #29 discussion); #39–#41

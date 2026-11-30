@@ -52,6 +52,7 @@ AI agents. Content is optimized for precision and machine consumption.
 | Run it in-cluster (manifests + CI-published image) | `what/in-cluster-deployment.md` |
 | Report & notification formats | `what/reporting-notifications.md` |
 | Prevent data exfiltration (egress allowlist) | `what/egress-control.md` |
+| Reference an operator's runbooks (external docs) | `what/runbooks.md` |
 | Where code lives | `how/project-structure.md` |
 | How the deepagents engine is wired | `how/agent-engine.md` |
 | How the typed report is produced | `how/reporting-pipeline.md` |
@@ -67,6 +68,10 @@ AI agents. Content is optimized for precision and machine consumption.
 | `what/container-image.md` | `how/project-structure.md` (Containerfile + `requirements.txt` path entries) |
 | `what/in-cluster-deployment.md` | `how/project-structure.md` (`manifests/` + `.github/workflows/` path entries) |
 | `what/egress-control.md` | `how/project-structure.md` (the egress derivation/render symbols + the `--egress-policy` mode) |
+| `what/runbooks.md` | `how/agent-engine.md` (the in-memory runbook file the agent reads) + `how/project-structure.md` (the runbook symbols) |
+
+A row that maps planned behavior points at the `how/` file the implementation
+commit syncs. The symbol inventory does not exist before that commit.
 
 ## Writing rules
 

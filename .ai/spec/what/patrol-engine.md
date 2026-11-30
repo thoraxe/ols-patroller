@@ -162,8 +162,13 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 ### Context Inputs
 
-11. Each patrol's user prompt contains: current timestamp, dry-cluster note (if
-    enabled), the output of an in-flight AgenticRuns check, and the full wiki.
+11. Each patrol's user prompt contains these inputs:
+    - the current timestamp;
+    - the dry-cluster note, when enabled;
+    - the output of an in-flight AgenticRuns check;
+    - the full wiki;
+    - the runbook note, when a runbook index is set, valid, and non-empty
+      (`runbooks.md` rules 1, 5–6) [PLANNED: #41].
 12. The in-flight check runs `get agenticruns -A` through the same read-only guard
     before exploration, as best-effort dedup context — if the CRD is absent the
     command errors and the patrol proceeds anyway.
@@ -219,6 +224,9 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 - `PATROL_MAX_STEPS` / `--max-steps` — LLM-turn budget (default 30)
 - `PATROL_TOKEN_BUDGET` / `--token-budget` — cumulative exploration input-token
   budget (default 500,000; `0` disables) [DONE: #10]
+- `PATROL_RUNBOOK_INDEX` / `--runbook-index` — optional curated runbook index;
+  the note and the readable `/runbooks.md` appear only when it is set, valid,
+  and non-empty (`runbooks.md` rules 1–7) [PLANNED: #41]
 - `--dry-cluster` — fixture mode, no cluster needed
 - `SOFT_TARGET_TURNS` — the prompt's soft turn target, 20 (hard-coded, not
   env-configurable — retuning it is a spec change, not a config knob; ADR 0027)
@@ -248,6 +256,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
+| #41 | The user prompt carries the runbook note when an index is configured (rule 11; `runbooks.md`), and the agent state holds the index as an in-memory file the model reads with `read_file`. No new tool, no tool-surface change |
 | ~~#101~~ | ~~The engine-constants line above carries `REPORT_MAX_TOKENS` **28000**~~ |
 | ~~#97~~ | ~~The reporting/repair completion bound drops to `REPORT_MAX_TOKENS` 24000 in the engine-constants line above~~ |
 | ~~#88~~ | ~~The reporting/repair completion bound drops to `REPORT_MAX_TOKENS` 32000 in the engine-constants line above~~ |
@@ -261,6 +270,9 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 | #15 | Pluggable investigation engine — evaluate HolmesGPT as the RCA phase; keep the current loop swappable |
 | #12 | Remediation handoff: warn/crit findings with known remediation dispatch governed AgenticRuns |
 
+- **#41** — The runbook note (rule 11) rides the user prompt only when `PATROL_RUNBOOK_INDEX`/`--runbook-index` names a valid index (`runbooks.md` rules 1–6).
+  The process seeds the rendered index at `/runbooks.md` in the agent's in-memory state, so the model reads it with the existing `read_file` tool.
+  `safety-model.md` layer 2 is unchanged: no host filesystem, no shell, no network. With no index, no file and no note. Teaching and config data only: no guard change, no new tool, no change to rule 3's patrol order.
 - **~~#101~~** — ~~The engine-constants line above carries `REPORT_MAX_TOKENS` **28000** (`reporting-notifications.md` rule 8b's `[DONE: #101]` block, ADR 0036): the v0.3.2 soak's first reporting attempt spent the whole 24000 completion budget (`out 24000` at 289 s) and returned an empty wiki, so the bound gains 4000 tokens of reasoning-variance headroom while staying inside the gateway's ~900 s window at the slowest observed throughput. No other constant changes — `REQUEST_MAX_TOKENS` 16000,
   `REPORT_TIMEOUT` 900 s, and #97's `SHAPE_TOOL_KEEP` 500 are untouched — and there is no new config surface. Tracked in milestone v0.3.3 (patch). Impl commit also syncs `AGENTS.md`'s test list~~
 - **~~#97~~** — ~~The reporting/repair completion bound drops to `REPORT_MAX_TOKENS` 24000 in the engine-constants line above (behavior is `reporting-notifications.md` rule 8b, ADR 0034): the first reporting attempt takes the #88 retry's cheap shape (500-character tool results, a contract concision ask), so the bound is insurance for a slow attempt while staying above #63's observed ~20k completion. The request bound (`REPORT_TIMEOUT` 900 s) is unchanged. Impl commit also syncs `AGENTS.md`'s
