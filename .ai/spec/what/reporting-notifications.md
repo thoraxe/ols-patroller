@@ -169,6 +169,18 @@ in `how/reporting-pipeline.md`.
    It adds no validation rule, no process cap, and no write-path change.
    Rule 29c records the rationale and the deferred process cap.]
 
+   [DONE: #41 — the contract also carries the runbook reference
+   (`wiki-memory.md` rule 12d). One clause joins item 3, verbatim
+   (executable pins live in `test_runbooks.py`):
+   `Entry metadata lines may also carry one runbook: <url> pair — the team's runbook for this condition. Add it when the condition matches a record in the runbook index you read this patrol, and copy that record's url verbatim. Keep an existing runbook: pair on its entry unless the condition no longer matches that runbook. The pair is a link only: never copy a runbook body into the wiki, and never fetch the url.`
+   The index itself never enters the contract (index text stays out of the
+   system prompt, the wiki prompt, and `REPORT_CONTRACT` — `runbooks.md`
+   rules 5–6). The contract says what to write when the exploration matched a record.
+   It names the two prohibitions the index note repeats: no body copy, no
+   fetch. Teaching only: no gate, no pass, no write-path change.
+   `validate_wiki` judges the pair's form when present (`wiki-memory.md` rule
+   12d), never its membership in the index.]
+
 ### Notification Dedup
 
 Notifications are the patrol's scarce human attention channel: a standing
@@ -1030,6 +1042,7 @@ entry whose status and severity are unchanged is wiki-only.
 
 | Ticket | Summary |
 |---|---|
+| ~~#41~~ | ~~The contract carries the runbook pair (`wiki-memory.md` rule 12d, `runbooks.md`): copy a matched index record's `url` into an entry's `runbook:` pair, link only, never inline a body, never fetch~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
 | ~~#119~~ | ~~Pre-report failure notification~~ |
 | ~~#86~~ | ~~The contract states the closed-entry character bound~~ |
@@ -1057,6 +1070,10 @@ entry whose status and severity are unchanged is wiki-only.
 | ~~#27~~ | Per-turn output stream on by default (`-q/--quiet` opts out); evidence prints with findings (rule 9a) |
 | ~~#5~~ | Wiki-skeleton validation on `updated_wiki` with one shape-pass repair retry; final-report delivery ordering (rule 7a; contract in `wiki-memory.md` rules 15–19) |
 
+- **~~#41~~** — ~~Runbook pair in the report contract (rule 5's `[DONE: #41]` block; the home rules are `wiki-memory.md` rule 12d and `runbooks.md`).
+  The contract says the model may carry one `runbook: <url>` pair and copies a matched index record's `url` verbatim.
+  It repeats the two prohibitions: never copy a runbook body, never fetch a url. Teaching only: no gate, no pass, no configuration key.
+  Impl commit also syncs `AGENTS.md`'s test list and `how/reporting-pipeline.md`'s contract row.~~
 - **~~#117~~** — ~~Live-entry prose target (rule 5's `[DONE: #117]` block; the home rule is `wiki-memory.md` rule 29c): the contract states that a `watching` entry's prose target is `WIKI_LIVE_ENTRY_CHARS` (400) characters, that the size line names the largest live entries and their counts when one is longer, and that each named entry should shrink to the target. It is teaching only: no gate, no process cap, no write path change. Impl commit also syncs `AGENTS.md`'s test list,
   `how/reporting-pipeline.md`'s `REPORT_CONTRACT` row, and `how/project-structure.md`'s `test_wiki_budget.py` inventory~~
 - **~~#119~~** — ~~Pre-report failure notification (rule 7i, ADR 0040): a patrol that raises before it delivers a report or a failure notification sends one FAILURE notification and then re-raises. It writes no wiki, commits nothing, and advances no clock. Rule 33's total-failure leg is unchanged and sends no duplicate. No new configuration surface, no model-facing contract text, no schema change. Impl commit also syncs `AGENTS.md`'s test list, `how/reporting-pipeline.md` (the

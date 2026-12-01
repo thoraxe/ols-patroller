@@ -257,6 +257,7 @@ that list into a default-deny policy — render it with `--egress-policy` (see
 | `PATROL_CLUSTER_ID` | `local` | cluster identity for wiki commit emails (`patrol@<id>`) and the cluster branch `cluster/<id>`; must be a slug (lowercase letters, digits, `.`, `_`, `-`; 1–63 characters; starts and ends alphanumeric; no `..`; no `.lock` suffix) |
 | `PATROL_WIKI_REMOTE` | — | if set, wiki commits are pushed there on the same-named branch (best-effort replication); one repo can hold one branch per cluster |
 | `PATROL_WIKI_STALE_AFTER` | `5` | auto-expire a watch-list entry — flip to `expired`, move it to the Anomaly log with an `auto-expired` annotation — when its `last_verified` has not advanced for this many accepted wiki writes; `0` disables the flip (the per-entry clock is still kept) |
+| `PATROL_RUNBOOK_INDEX` | — | optional path to a curated YAML runbook index (see [Runbook references](#runbook-references-optional)); `--runbook-index` wins over it. A missing, unreadable, over-cap (20,000 characters), or malformed index fails startup before any wiki touch. Empty index (`runbooks: []`) turns the feature off |
 | `--wiki-stats` (CLI flag) | — | print the wiki's health numbers |
 
 - **`--wiki-stats` (CLI flag)** — print the wiki's health numbers (verification rate, resolution ratio, confidence spread, churn, size against the soft 20,000-char budget) and exit — fully offline: no `PATROL_*` env, no cluster, no repo initialization; a missing wiki file is an error, everything else degrades to `n/a`. Churn examines the last 5 wiki commits (prose-only — process stamps and date advances never count as rewording) and the lopsided-confidence warning fires at ≥ 2/3 of ≥ 5 graded
@@ -413,6 +414,83 @@ sets `GIT_SSH_COMMAND` to use it with `StrictHostKeyChecking=accept-new`
 `known_hosts` variant in `deploy-key-patch.yaml.example`. Verify replication by
 watching the remote's copy advance one commit per patrol — `git ls-remote
 <remote-url>` from anywhere shows the remote head.
+
+### Runbook references (optional)
+
+The patroller can link wiki entries to your team's own runbooks without ever
+fetching one. You supply a small YAML index; the patroller validates it at
+startup, renders it to an in-memory `/runbooks.md` the model reads with its
+existing `read_file` tool, and the model copies a matched record's `url` into
+an entry's `runbook:` metadata pair. The wiki carries the link; no runbook body
+is ever copied in, no url is ever dereferenced, and no new network destination
+appears (the egress allowlist is unchanged). Off by default: with no index there
+is no note and no readable file.
+
+The index is UTF-8 YAML: a mapping with the single key `runbooks`, whose value
+is a list of records. Each record needs `id` (unique), `title`, `url`
+(`http://` or `https://`, non-empty host, no whitespace, no `|`, no backtick,
+no credentials), and a one-line `summary`; it may also carry `symptoms`, a
+mapping of `alert`, `reason`, `kind`, `phase`, `component` facets to a one-line
+string or a list of them. Unknown keys are errors, never silently dropped.
+
+```yaml
+runbooks:
+  - id: node-not-ready
+    title: Node not ready triage
+    url: https://docs.example.com/runbooks/node-not-ready
+    summary: Check kubelet and the node's disk pressure first.
+    symptoms:
+      kind: Node
+      phase: NotReady
+```
+
+To deploy it, mount the file read-only and name it with
+`PATROL_RUNBOOK_INDEX`. No committed manifest mounts an index — the mount is an
+operator opt-in, like the deploy key:
+
+1. Create a ConfigMap from your index (a Secret works too):
+
+   ```bash
+   oc -n ols-patroller create configmap ols-patroller-runbooks \
+     --from-file=runbooks.yaml=runbooks.yaml
+   ```
+
+2. Add the mount to your (gitignored) kustomization as an inline patch. The
+   container is `ols-patroller`; mount the file at a path of your choosing:
+
+   ```yaml
+   patches:
+     - patch: |-
+         apiVersion: apps/v1
+         kind: Deployment
+         metadata:
+           name: ols-patroller
+           namespace: ols-patroller
+         spec:
+           template:
+             spec:
+               containers:
+                 - name: ols-patroller
+                   volumeMounts:
+                     - name: runbooks
+                       mountPath: /etc/ols-patroller
+                       readOnly: true
+               volumes:
+                 - name: runbooks
+                   configMap:
+                     name: ols-patroller-runbooks
+   ```
+
+3. Set `PATROL_RUNBOOK_INDEX=/etc/ols-patroller/runbooks.yaml` in the patrol
+   Secret (it rides `envFrom`, like the other `PATROL_*` settings) and re-apply:
+   `oc apply -k manifests/`.
+
+A bad index fails startup with a config error naming the setting, the path, and
+every problem it found — the pod exits instead of patrolling with a half-loaded
+index. The index is read once at process startup, so after editing it restart
+the pod (or run `--once`) to pick up the change; a `--loop` process keeps the
+index it started with. `--runbook-index` on the command line wins over the
+variable, so local runs can point at a working copy.
 
 ### Restrict egress (optional)
 

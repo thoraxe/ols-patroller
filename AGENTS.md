@@ -312,7 +312,19 @@ under current policy (clean implementation review + `implementation-complete`):
   `make_kubectl_tool` (the token never in argv), the startup wiring
   (`configure` before the patrol, the path passed to `run_patrol`, the file
   removed at exit including after a failed patrol, and the config error landing
-  before any wiki touch).
+  before any wiki touch); and `tests/test_runbooks.py` covers the runbook
+  reference contract (#41, ADR 0043): the pinned constants (`/runbooks.md`,
+  the 20,000-character cap, the five symptom keys) and the pinned note, the
+  `parse_runbook_index` matrix (record- and field-naming, every problem in one
+  `ValueError`, the file-level vs `runbooks record N:` prefixes, a duplicate
+  id naming the later record, the cap checked before parsing, an empty list),
+  `render_runbook_index` determinism (id order, symptom-key order, one trailing
+  LF), the `runbook:` pair validator matrix (accepted alongside `recheck` and
+  `severity`, duplicate, non-http scheme, empty host, whitespace, `|`, backtick,
+  userinfo, form not index membership), the expiry/truncation preservation
+  pins, the `REPORT_CONTRACT` clause with its absence from `SYSTEM_PROMPT`, and
+  the startup config errors (flag and `PATROL_RUNBOOK_INDEX`, exit 1 before any
+  wiki touch, offline modes exempt).
 - `wiki/` (the wiki directory: `cluster-wiki.md` + its git repo) is a runtime
   artifact (gitignored) — never commit it.
 - Roadmap: GitHub issues + milestones, not documents. Spec files mark planned

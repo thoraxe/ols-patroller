@@ -98,6 +98,12 @@ Covers (safety-model.md rules 6b-6c, wiki-memory.md rules 4f and 15-19):
   takes it as well; the total-failure leg keeps its one FAILURE
   notification and gains no second one, even when its minimal write
   raises (three guard tests, green before the implementation)
+- runbook-index wiring of #41 (`runbooks.md` rules 5-6): a configured index
+  becomes a rendered in-memory `/runbooks.md` the model reads with its
+  existing `read_file` tool, the user prompt carries the runbook note
+  (never the index text), the report contract carries the pair clause, and
+  the written wiki keeps a `runbook:` pair; with no index there is no note
+  and no readable file
 
 The `--raw` guard refusal is not e2e-covered: it is unit-checked in
 test_kubectl_guard.py (kubectl-guard.md rule 6a, #11).
@@ -400,7 +406,8 @@ def commit_count(cwd) -> int:
 
 
 def run_patrol_cli(monkeypatch, endpoint, wiki, *extra_args, wiki_remote="",
-                   model_factory=None, digest_after=0, cluster_id="e2e-cluster"):
+                   model_factory=None, digest_after=0, cluster_id="e2e-cluster",
+                   runbook_index_env=""):
     """Run one full patrol through main() — argparse, env check, startup repo
     ensure, the engine loop, the shape pass, and the wiki git tail — with the
     model pointed at the scripted endpoint. Module-level config read from env
@@ -410,7 +417,9 @@ def run_patrol_cli(monkeypatch, endpoint, wiki, *extra_args, wiki_remote="",
     make_model patch (e.g. a recording wrapper asserting on the #49 bound).
     `digest_after` is pinned too (default 0 = digest disabled) so the
     fixture dates cannot make unrelated e2e patrols emit a #35 digest; the
-    dedicated dedup tests opt in with the production cadence."""
+    dedicated dedup tests opt in with the production cadence. `runbook_index_env`
+    pins `PATROL_RUNBOOK_INDEX` (default empty = off) so an ambient value cannot
+    alter a no-index patrol; the runbook tests opt in with a path."""
     monkeypatch.setattr(patrol, "make_model", model_factory or endpoint.model)
     monkeypatch.setattr(patrol, "BASE_URL", "http://fake.test/v1")
     monkeypatch.setattr(patrol, "MODEL", "fake-model")
@@ -424,6 +433,7 @@ def run_patrol_cli(monkeypatch, endpoint, wiki, *extra_args, wiki_remote="",
     # #77: dry-cluster e2e never executes the CLI; pin it so resolve_kubectl
     # does not need `bash -lc` on the dev host (accidental Windows dependency).
     monkeypatch.setattr(patrol, "KUBECTL", "oc")
+    monkeypatch.setenv("PATROL_RUNBOOK_INDEX", runbook_index_env)
     monkeypatch.setattr(sys, "argv",
                         ["patrol.py", "--once", "--dry-cluster", "--wiki", str(wiki),
                          *extra_args])
@@ -2081,3 +2091,148 @@ def test_notification_dedup_fails_open_on_the_minimal_write_leg(
     assert "minimal write" in captured.out
     assert "🔔 NOTIFY: [W-1] worker-1 NotReady" in captured.out
     assert "suppressed 1 standing-unchanged" not in captured.err
+
+
+# ------------------------------------------------------- runbook index wiring (#41)
+
+RUNBOOK_INDEX_TEXT = (
+    "runbooks:\n"
+    "  - id: demo-app-crashloop\n"
+    "    title: Demo app crash loop\n"
+    "    url: https://docs.example.com/runbooks/demo-app-crashloop\n"
+    "    summary: Check the demo app image and resource limits.\n"
+    "    symptoms:\n"
+    "      reason: CrashLoopBackOff\n"
+    "      kind: Pod\n"
+)
+
+RUNBOOK_TURNS = [
+    _assistant_tool_call("read_file", {"file_path": "/runbooks.md"}, "call_rb"),
+    _assistant_text("PATROL FINAL SUMMARY: demo-app crashloops (warn); "
+                    "matched the demo runbook."),
+]
+
+
+def runbook_wiki():
+    """The report's wiki with a `runbook:` pair on W-1 (wiki-memory rule 12d)."""
+    return wiki_text().replace(
+        "recheck: get nodes",
+        "recheck: get nodes · runbook: "
+        "https://docs.example.com/runbooks/demo-app-crashloop",
+    )
+
+
+def test_runbook_index_reaches_the_model_through_read_file(
+        tmp_path, monkeypatch, capsys):
+    """runbooks.md rules 5-6 + wiki-memory rule 12d: a configured index is a
+    rendered in-memory file the model reads with its existing `read_file` tool,
+    the user prompt carries the note instead of the index text, and the written
+    wiki keeps the pair the contract taught."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    index = tmp_path / "runbooks.yaml"
+    index.write_text(RUNBOOK_INDEX_TEXT, encoding="utf-8", newline="\n")
+    report = dict(REPORT, updated_wiki=runbook_wiki())
+    endpoint = ScriptedEndpoint(turns=RUNBOOK_TURNS, report=report)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   "--runbook-index", str(index))
+
+    prompt = endpoint.last_user_prompt(endpoint.agent_requests[0])
+    assert "=== RUNBOOK INDEX ===" in prompt
+    assert "/runbooks.md" in prompt
+    assert "docs.example.com" not in prompt, \
+        "the note is teaching; the index text stays in the readable file"
+
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "# Runbook index" in seen
+    assert "demo-app-crashloop" in seen
+    assert "https://docs.example.com/runbooks/demo-app-crashloop" in seen
+
+    # the contract teaches the pair; the index text stays in the tool result
+    shape = endpoint.shape_requests[0]
+    assert "runbook: <url> pair" in endpoint.conversation_text(shape)
+    non_tool = "\n".join(str(m.get("content")) for m in shape.get("messages", [])
+                          if m.get("role") != "tool")
+    assert "CHECK THE DEMO APP IMAGE" not in non_tool.upper()
+
+    written = wiki.read_text(encoding="utf-8")
+    assert ("runbook: https://docs.example.com/runbooks/demo-app-crashloop"
+            in written)
+
+
+def test_no_runbook_index_means_no_note_and_no_file(tmp_path, monkeypatch, capsys):
+    """runbooks.md rules 1 and 5: with no index, no note joins the prompt and
+    `/runbooks.md` does not exist in the agent's state."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    endpoint = ScriptedEndpoint(
+        turns=[_assistant_tool_call("read_file", {"file_path": "/runbooks.md"},
+                                    "call_rb"),
+               _assistant_text("PATROL FINAL SUMMARY: nothing matched.")],
+        report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+
+    prompt = endpoint.last_user_prompt(endpoint.agent_requests[0])
+    assert "RUNBOOK INDEX" not in prompt
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "/runbooks.md" in seen
+    assert "not found" in seen.lower()
+
+
+def test_runbook_index_env_variable_reaches_the_model(tmp_path, monkeypatch, capsys):
+    """runbooks.md rule 1: `PATROL_RUNBOOK_INDEX` alone configures the index —
+    the same note and readable file as the flag."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    index = tmp_path / "runbooks.yaml"
+    index.write_text(RUNBOOK_INDEX_TEXT, encoding="utf-8", newline="\n")
+    endpoint = ScriptedEndpoint(turns=RUNBOOK_TURNS,
+                                report=dict(REPORT, updated_wiki=runbook_wiki()))
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   runbook_index_env=str(index))
+
+    prompt = endpoint.last_user_prompt(endpoint.agent_requests[0])
+    assert "=== RUNBOOK INDEX ===" in prompt
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "demo-app-crashloop" in seen
+
+
+def test_runbook_index_flag_wins_over_the_environment(tmp_path, monkeypatch, capsys):
+    """runbooks.md rule 1: the flag wins over `PATROL_RUNBOOK_INDEX`."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    env_index = tmp_path / "env-runbooks.yaml"
+    env_index.write_text(
+        "runbooks:\n"
+        "  - id: env-only-runbook\n"
+        "    title: Env only\n"
+        "    url: https://docs.example.com/runbooks/env-only-runbook\n"
+        "    summary: This record must not reach the model.\n",
+        encoding="utf-8", newline="\n")
+    flag_index = tmp_path / "flag-runbooks.yaml"
+    flag_index.write_text(RUNBOOK_INDEX_TEXT, encoding="utf-8", newline="\n")
+    endpoint = ScriptedEndpoint(turns=RUNBOOK_TURNS,
+                                report=dict(REPORT, updated_wiki=runbook_wiki()))
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   "--runbook-index", str(flag_index),
+                   runbook_index_env=str(env_index))
+
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "demo-app-crashloop" in seen
+    assert "env-only-runbook" not in seen
+
+
+def test_empty_runbook_index_seeds_nothing(tmp_path, monkeypatch, capsys):
+    """runbooks.md rules 3/5/6: a valid empty list turns the feature off —
+    no note and no readable `/runbooks.md`."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    index = tmp_path / "runbooks.yaml"
+    index.write_text("runbooks: []\n", encoding="utf-8", newline="\n")
+    endpoint = ScriptedEndpoint(
+        turns=[_assistant_tool_call("read_file", {"file_path": "/runbooks.md"},
+                                    "call_rb"),
+               _assistant_text("PATROL FINAL SUMMARY: the index is empty.")],
+        report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   "--runbook-index", str(index))
+
+    prompt = endpoint.last_user_prompt(endpoint.agent_requests[0])
+    assert "RUNBOOK INDEX" not in prompt
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "not found" in seen.lower()

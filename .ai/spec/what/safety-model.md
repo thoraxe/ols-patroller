@@ -17,7 +17,9 @@ held to production standards: documented, unit-checked, and verified end-to-end.
    default `FilesystemMiddleware` (ls/write_file/edit_file/delete/glob/grep/execute)
    is replaced with a read-file-only middleware; the default general-purpose `task`
    subagent is disabled. Effective tool surface is exactly
-   `[read_file, kubectl_readonly]`.
+   `[read_file, kubectl_readonly]`. The read tool reads the in-memory agent
+   state, never the host filesystem. That state also holds the optional runbook
+   index [DONE: #41] (`runbooks.md` rule 5) — config data, not a capability.
 4. **Layer 3 — RBAC boundary [DONE: #2]:** when deployed in-cluster, the pod
    ServiceAccount's RBAC (binding to the built-in `cluster-reader` role — verified on
    live OCP 4.21: 94 rules, zero Secret access, read-equivalent verbs only) is the
@@ -127,6 +129,7 @@ held to production standards: documented, unit-checked, and verified end-to-end.
 
 | Ticket | Summary |
 |---|---|
+| ~~#41~~ | ~~The layer-2 wording names the in-memory runbook index as read-tool input (`runbooks.md` rule 5). No layer changes: no new tool, no host filesystem, no new egress~~ |
 | ~~#83~~ | ~~Guard hardening: the rule-6b/6c option-letter walk takes a per-verb boolean set, so `p` is boolean `--previous` on `logs` and the walk continues past it — `logs -po go-template-file=…`, `logs -ps <host>`, and `logs -fps=<host>` are refused like their `-o`/`-s` spellings, while `logs -p <pod>` and `logs -pf <arg>` stay accepted~~ |
 | ~~#79~~ | ~~Guard hardening: the template-file output-format check reads the value of an `o` option letter spelled inside a combined boolean shorthand (`-Ao go-template-file=…`), closing the combined-shorthand bypass of `kubectl-guard.md` rule 6b's local-file ban~~ |
 | ~~#122~~ | ~~A remote target uses the target cluster's ServiceAccount RBAC as the layer-3 boundary (rule 4; ADR 0041). No new capability. Impl commit syncs `AGENTS.md`'s test list~~ |

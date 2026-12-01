@@ -187,10 +187,15 @@ Environment variables:
   a Watch-list entry whose `last_verified` has not advanced for this many
   accepted writes is flipped to `expired` and moved to the Anomaly log
   (default `5`; `0` disables the flip) [DONE: #7]
+- `PATROL_RUNBOOK_INDEX` — path to the curated runbook index; empty means off.
+  `--runbook-index` wins over the variable. An invalid or over-cap file fails
+  startup. The index shape and behavior are `runbooks.md` [DONE: #41]
 
 CLI flags: `--once` (default), `--loop`, `--interval`, `--dry-cluster`, `--wiki`
 (default `wiki/cluster-wiki.md` next to `patrol.py` [DONE: #3; was
-`cluster-wiki.md`]), `--max-steps`, `--token-budget` [DONE: #10], `-q/--quiet` (suppress the per-turn output
+`cluster-wiki.md`]), `--max-steps`, `--token-budget` [DONE: #10],
+`--runbook-index` (path to the runbook index; `PATROL_RUNBOOK_INDEX` fallback
+[DONE: #41]), `-q/--quiet` (suppress the per-turn output
 stream, on by default [DONE: #27 — was the opt-in `-v/--verbose`]), and
 `--wiki-stats` (print the wiki's four health numbers and exit — offline, no
 `PATROL_*` env needed, never runs a patrol [DONE: #8]; plus the #40 size
@@ -225,7 +230,10 @@ anomaly-log keep `WIKI_ANOMALY_KEEP` = 20 entries, closed-entry cap
 `WIKI_ANOMALY_ENTRY_CHARS` = 400 chars [DONE: #86], soft length
 `WIKI_CHAR_BUDGET` = 20,000 chars [DONE: #40]; the egress allowlist's fixed
 names — `EGRESS_POLICY_NAME` (`ols-patroller-egress`) and
-`EGRESS_DNS_NAMESPACES` (`openshift-dns`, `kube-system`) [DONE: #34].
+`EGRESS_DNS_NAMESPACES` (`openshift-dns`, `kube-system`) [DONE: #34]; the
+runbook index's fixed surface — `RUNBOOK_INDEX_FILE` (`/runbooks.md`),
+`RUNBOOK_INDEX_MAX_CHARS` (20,000), and `RUNBOOK_SYMPTOM_KEYS` (the five
+facets) [DONE: #41] (`runbooks.md` rules 2–5).
 
 In-cluster wiring (Secret keys, the `PATROL_CLUSTER_ID` literal, kustomize image
 override, the CI workflow) is deployment surface, not patrol surface —
@@ -258,8 +266,9 @@ documents). Milestone shape:
 | v0.3.1 (#88, #85) | Reporting reliability patch: the shape pass must complete inside the model gateway's ~900 s ceiling (#88 — 4 of the last 5 v0.3.0 patrols produced no report; the release gate), with the wiki prose/history payload reduced so the pass reads and re-emits less (#85); the rule-33 total-failure net stays as the last resort |
 | v0.3.2 (#93, #97) | Reporting-cost + digest-cadence patch: the digest cadence's process-owned clock is carried across rewrites (#93), and the reporting pass's first attempt takes the #88 retry's cheap shape with `REPORT_MAX_TOKENS` 32000 → 24000 (#97) |
 | v0.3.3 (#101) | Reporting-bound patch: `REPORT_MAX_TOKENS` 24000 → 28000 — the first attempt exhausted 24000 completion tokens on the v0.3.2 soak while the gateway window was nowhere near binding, so the bound gains reasoning-variance headroom; #97's cheap shape, the 900 s request bound, and the `bound B tokens` diagnostic are unchanged (rule 8b, ADR 0036) |
-| v0.4.0 (#13, #86, #87, #89, #119) | Fleet memory & wiki usability: one remote repo holds many cluster wikis via per-cluster branches (#89, blocking #13's spoke-push/hub-read leg), anomaly-log character cap (#86), process-generated topology diagram (#87), a pre-report patrol failure that notifies instead of staying silent (#119); #41 (runbooks) is a capacity-permitting candidate |
-| future (#12, #14–#16, #31, #41) | Remediation handoff to AgenticRuns (+ its optional-module shape, #31), CRD dispatcher, pluggable investigation engine, MCP-memory decision record, external runbook referencing |
+| v0.4.0 (#13, #86, #87, #89, #119) | Fleet memory & wiki usability: one remote repo holds many cluster wikis via per-cluster branches (#89, blocking #13's spoke-push/hub-read leg), anomaly-log character cap (#86), process-generated topology diagram (#87), a pre-report patrol failure that notifies instead of staying silent (#119) |
+| v0.4.1 (#41) | Research and deferred follow-ups: runbook references, stage 1 (`runbooks.md` rules 1–9, ADR 0043). A curated offline index gives the model candidate links. A match is cached as an entry's `runbook:` link (`wiki-memory.md` rule 12d). No fetch, no new tool, no egress destination |
+| future (#12, #14–#16, #31) | Remediation handoff to AgenticRuns (+ its optional-module shape, #31), CRD dispatcher, pluggable investigation engine, MCP-memory decision record |
 
 - **v0.3 (#10, #33, #34, #35, #63, #67)** — Operational hardening: cost control (token soft-stop, soft turn target decoupled from the hard budget, head+tail truncation; scoping settled whole-cluster by ADR 0027), secret hardening — all Kubernetes Secret access and the local-file/credential-flag bypass banned in the guard + taught in the prompt/report contract (#33, ADR 0028), data-exfiltration prevention — the derived default-deny egress allowlist plus the guard's endpoint-override refusal (#34,
   ADR 0030), state-change notification dedup + periodic digest reminder for long-unfixed entries (#35), per-call-shape completion-token bounds + visible empty-result reasons (rules 7c + 8b), model-facing wiki size feedback so the model prunes the over-budget wiki (rule 29a)
