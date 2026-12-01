@@ -189,13 +189,13 @@ Environment variables:
   (default `5`; `0` disables the flip) [DONE: #7]
 - `PATROL_RUNBOOK_INDEX` — path to the curated runbook index; empty means off.
   `--runbook-index` wins over the variable. An invalid or over-cap file fails
-  startup. The index shape and behavior are `runbooks.md` [PLANNED: #41]
+  startup. The index shape and behavior are `runbooks.md` [DONE: #41]
 
 CLI flags: `--once` (default), `--loop`, `--interval`, `--dry-cluster`, `--wiki`
 (default `wiki/cluster-wiki.md` next to `patrol.py` [DONE: #3; was
 `cluster-wiki.md`]), `--max-steps`, `--token-budget` [DONE: #10],
 `--runbook-index` (path to the runbook index; `PATROL_RUNBOOK_INDEX` fallback
-[PLANNED: #41]), `-q/--quiet` (suppress the per-turn output
+[DONE: #41]), `-q/--quiet` (suppress the per-turn output
 stream, on by default [DONE: #27 — was the opt-in `-v/--verbose`]), and
 `--wiki-stats` (print the wiki's four health numbers and exit — offline, no
 `PATROL_*` env needed, never runs a patrol [DONE: #8]; plus the #40 size
@@ -233,7 +233,7 @@ names — `EGRESS_POLICY_NAME` (`ols-patroller-egress`) and
 `EGRESS_DNS_NAMESPACES` (`openshift-dns`, `kube-system`) [DONE: #34]; the
 runbook index's fixed surface — `RUNBOOK_INDEX_FILE` (`/runbooks.md`),
 `RUNBOOK_INDEX_MAX_CHARS` (20,000), and `RUNBOOK_SYMPTOM_KEYS` (the five
-facets) [PLANNED: #41] (`runbooks.md` rules 2–5).
+facets) [DONE: #41] (`runbooks.md` rules 2–5).
 
 In-cluster wiring (Secret keys, the `PATROL_CLUSTER_ID` literal, kustomize image
 override, the CI workflow) is deployment surface, not patrol surface —

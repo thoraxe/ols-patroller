@@ -10,14 +10,15 @@ gotchas an agent must know before touching this code.
 | `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 28000 for the shape pass) [DONE: #49; max_tokens split: DONE: #63 — was a flat 16000; DONE: #88 — the reporting bound drops 64000 → 32000; DONE: #97 — drops again to 24000 with the cheap first attempt; DONE: #101 — retunes 24000 → 28000] |
 | `_disable_default_subagent` | Registers a `HarnessProfile` disabling deepagents' general-purpose `task` subagent |
 | `make_kubectl_tool` | Wraps the guarded `kubectl_readonly` as the single langchain tool |
-| `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119] |
+| `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119]. Both accept `runbook_records`, the startup-validated index (`runbooks.md` rule 5) [DONE: #41] |
 | `FIXTURES` / `fixture_for` | Dry-cluster substitution inside the tool |
 
 ## Data Flow
 
 `_run_patrol` → `create_deep_agent(model, tools=[kubectl_readonly], system_prompt,
-middleware=[FilesystemMiddleware(tools=["read_file"])])` → `agent.astream({messages},
-config={"recursion_limit": max_steps * 2 + 12}, stream_mode="values")` → per-state
+middleware=[FilesystemMiddleware(tools=["read_file"])])` →
+`agent.astream({"messages", "files"}, config={"recursion_limit": max_steps * 2 + 12},
+stream_mode="values")` → per-state
 iteration over new messages (token accounting from `AIMessage.usage_metadata`; per-turn
 previews of reasoning/tool calls/results — on by default, `--quiet` suppresses
 [DONE: #27]) → natural end, `GraphRecursionError`, or the #10 token cut →
@@ -32,6 +33,12 @@ shape pass over the accumulated message list.
   `FilesystemMiddleware(tools=["read_file"])` on the in-memory `StateBackend`. This is
   the minimum deepagents allows — it refuses a FilesystemMiddleware without
   `read_file` because that backs tool-result offloading.
+- **In-memory runbook index:** with a set, valid, non-empty `PATROL_RUNBOOK_INDEX`
+  (or `--runbook-index`), `_run_patrol` renders the records and seeds them as a
+  `FileData` entry under `files['/runbooks.md']` in the astream input — the agent
+  reads it with its existing `read_file` tool, so no new tool, no host filesystem,
+  and no new egress appear (`runbooks.md` rules 5–7) [DONE: #41]. An empty index
+  seeds nothing, so `read_file` reports the file as absent.
 - **Harness profile:** `task` subagent disabled via `register_harness_profile` so the
   patrol stays single-threaded and the tool surface stays exactly one cluster tool.
 - **Budget as recursion limit:** each LLM round ≈ 2 graph steps (model node + tools

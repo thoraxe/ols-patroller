@@ -10,14 +10,14 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
 
 ### The index
 
-1. **The index is opt-in** [PLANNED: #41]. Two settings name one local index file.
+1. **The index is opt-in** [DONE: #41]. Two settings name one local index file.
    `PATROL_RUNBOOK_INDEX` (environment) and `--runbook-index <path>` (flag) do
    it. The flag wins over the variable. The process reads the path on a patrol
    run, after argument parsing and never in the offline modes (rule 4). With no
    path, no index loads, no note
    appears, and the patrol behaves exactly as before. The feature is off by
    default.
-2. **The index format** [PLANNED: #41]. The file is UTF-8 YAML. The top level is a mapping
+2. **The index format** [DONE: #41]. The file is UTF-8 YAML. The top level is a mapping
    with exactly one key, `runbooks`. Its value is a list of records. Each
    record is a mapping with these keys:
    - `id` — required. A non-empty single-line string, unique across records.
@@ -40,12 +40,12 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
    raises `ValueError` with every problem. Each returned record has the five keys.
    `symptoms` is always present, and a scalar value normalizes to a one-item
    list.
-3. **The index is bounded** [PLANNED: #41]. The file's character count is
+3. **The index is bounded** [DONE: #41]. The file's character count is
    checked first. `RUNBOOK_INDEX_MAX_CHARS` (20,000) caps it. A larger file is
    a config error. The error names the cap and the actual count. The bound
    keeps the per-patrol index read small. An empty `runbooks` list is legal. It turns the
    feature off for that process.
-4. **A bad index starts no patrol** [PLANNED: #41]. One bad index file starts
+4. **A bad index starts no patrol** [DONE: #41]. One bad index file starts
    no patrol. That covers a missing or unreadable path, invalid YAML, a wrong
    top-level shape, a bad record, and an over-cap file. It is a startup config
    error. The process names the variable or flag and the path.
@@ -57,14 +57,14 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
 
 ### Delivery and teaching
 
-5. **The model reads the index with its existing tool** [PLANNED: #41]. The process renders
+5. **The model reads the index with its existing tool** [DONE: #41]. The process renders
    the records to a deterministic markdown document (rule 7). It seeds that
    document as an in-memory file at `RUNBOOK_INDEX_FILE` (`/runbooks.md`) in
    the agent's state. An empty index seeds nothing. The model reads the file
    with its existing `read_file` tool. No new tool appears. `safety-model.md` layer 2 is unchanged: no host filesystem
    read, no shell, and no network. The index text never enters the system
    prompt, the wiki prompt, or the report contract.
-6. **The runbook note** [PLANNED: #41]. When an index is present and non-empty, the patrol's
+6. **The runbook note** [DONE: #41]. When an index is present and non-empty, the patrol's
    user prompt carries `RUNBOOK_NOTE`, verbatim:
 
    ```
@@ -76,7 +76,7 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
    report contract's pair clause (`reporting-notifications.md` rule 5). With no
    index, or an empty one, the note is absent. The note is teaching only. It
    adds no gate and no configuration key.
-7. **The rendered document** [PLANNED: #41]. `render_runbook_index` returns
+7. **The rendered document** [DONE: #41]. `render_runbook_index` returns
    the model-facing text, exactly:
 
    ```
@@ -98,14 +98,14 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
 
 ### What this change never does
 
-8. **The patroller never fetches a runbook** [PLANNED: #41]. It never
+8. **The patroller never fetches a runbook** [DONE: #41]. It never
    dereferences a `url`. It sends no HTTP request for a runbook URL and runs no
    `curl` for one. It holds no docs-platform
    credential. The index is a local file the operator supplies. `egress-control.md`
    gains no destination and layer 4 is unchanged. Live search, full-text
    ingest, embeddings, and body reads during a patrol are stage 2. They need
    their own safety ADR.
-9. **The wiki links out; it never inlines** [PLANNED: #41]. The index gives the model
+9. **The wiki links out; it never inlines** [DONE: #41]. The index gives the model
    candidate references only (`constraints.md` rule 3). A runbook body stays
    outside the wiki. The wiki's own prose carries the hypothesis, not a copy of
    the team's documentation.
@@ -146,11 +146,11 @@ scope (`decisions/0043-curated-offline-runbook-index.md`).
 
 | Ticket | Summary |
 |---|---|
-| #41 | Runbook index (rules 1–9) and the `runbook:` metadata pair (`wiki-memory.md` rule 12d, `reporting-notifications.md` rule 5, `patrol-engine.md` rule 11) |
+| ~~#41~~ | ~~Runbook index (rules 1–9) and the `runbook:` metadata pair (`wiki-memory.md` rule 12d, `reporting-notifications.md` rule 5, `patrol-engine.md` rule 11)~~ |
 
-- **#41** — A curated offline index, read through the existing `read_file`
+- **~~#41~~** — ~~A curated offline index, read through the existing `read_file`
   tool, whose records the model matches to observed anomalies. Stage 2 (live
   docs search, body reads) is deferred to its own ADR. The implementation
   commit also syncs `README.md` (the operator mount procedure and config
   table), `how/project-structure.md` (the runbook symbols and the test
-  inventory), and `how/agent-engine.md` (the state seeding).
+  inventory), and `how/agent-engine.md` (the state seeding).~~

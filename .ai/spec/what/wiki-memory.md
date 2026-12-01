@@ -313,7 +313,7 @@ the history #7 expires into) carry per-entry structure; everything else is prose
       `runbook` (rule 12d). It judges no other key. Two pairs are process-owned
       and unjudged: `verified_patrol` (#7, rule 20) and `last_notified` (#35,
       rule 12c). The model may copy, drop, or mangle them freely. The process
-      stamps them [DONE: #6] [DONE: #7] [DONE: #35] [PLANNED: #41].
+      stamps them [DONE: #6] [DONE: #7] [DONE: #35] [DONE: #41].
     - Free prose is the indented continuation of the list item (sub-bullets
       allowed) — the natural-language hypothesis. Prose is never validated and
       never appears on the metadata line itself: a trailing text after the
@@ -400,7 +400,7 @@ the history #7 expires into) carry per-entry structure; everything else is prose
     still need not know the pair exists. Byte-for-byte otherwise; the
     write-path position is rule 16's (`reporting-notifications.md` rule
     4d).]
-12d. **Runbook reference** [PLANNED: #41]. An entry metadata line may carry
+12d. **Runbook reference** [DONE: #41]. An entry metadata line may carry
     one `runbook: <url>` pair among its additional pairs after `confidence`.
     The pair caches the operator's runbook for the condition the entry tracks
     (`runbooks.md`). The model writes the pair. The process never stamps it.
@@ -495,7 +495,7 @@ attempt, and then the old wiki wins. Persistence problems degrade, never block.
     validation errors (empty list = valid). It judges the skeleton of rules
     10–12 and the judged metadata pairs of rules 12a–12d (the `recheck` pair
     [DONE: #6], the `severity` pair [DONE: #35], and the `runbook` pair
-    [PLANNED: #41]). It checks the frontmatter block present
+    [DONE: #41]). It checks the frontmatter block present
     at the top, parseable YAML mapping (PyYAML, `pyyaml>=6`, joins the runtime
     dependency set), closed key set, types, `wiki_version == WIKI_VERSION`;
     the five canonical sections exactly once each and no other level-2
@@ -1491,7 +1491,7 @@ write.
 
 | Ticket | Summary |
 |---|---|
-| #41 | Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md` |
+| ~~#41~~ | ~~Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md`~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
 | ~~#119~~ | ~~Pre-report failure notification (rule 33's amendment, ADR 0040): a patrol that raises before it delivers a report sends one FAILURE message and writes nothing. No schema change: `wiki_version` stays 1. Impl commit also syncs `AGENTS.md`'s test list~~ |
 | ~~#89~~ | ~~Fleet wiki layout (rules 4a, 4a1, 4e, 4f1, 4f2, ADR 0039)~~ |
@@ -1517,10 +1517,10 @@ write.
 | ~~#33~~ | ~~Secret access in rechecks (rule 12a cross-reference): because the validator shares the guard's refusal grammar, the guard's full Secret-access ban (`kubectl-guard.md` rules 5–6) invalidates any `recheck` that reads a Secret — names/metadata forms included, not only value reads (ADR 0028)~~ |
 | ~~#40~~ | ~~Wiki length budget (rules 28–29, ADR 0017)~~ |
 
-- **#41** — Runbook reference (rule 12d; the contract text is `reporting-notifications.md` rule 5, the index contract `runbooks.md`).
+- **~~#41~~** — ~~Runbook reference (rule 12d; the contract text is `reporting-notifications.md` rule 5, the index contract `runbooks.md`).
   An entry may carry one `runbook: <url>` pair after `confidence`. The pair caches the operator's runbook for the tracked condition. It is optional and model-written. The validator judges its form, never its membership in the index.
   The pair rides the metadata line through expiry, the notify clock, and the closed-entry cap. The patroller never fetches the URL.
-  No schema change: `wiki_version` stays 1. Impl commit also syncs `AGENTS.md`'s test list, `how/project-structure.md` (the metadata-key constant and the test inventory), and `README.md`'s config table.
+  No schema change: `wiki_version` stays 1. Impl commit also syncs `AGENTS.md`'s test list, `how/project-structure.md` (the metadata-key constant and the test inventory), and `README.md`'s config table.~~
 - **~~#117~~** — ~~Live-entry prose target (rule 29c; the model-facing half is `reporting-notifications.md` rule 5). Rule 28a bounds closed history. It leaves `watching` prose whole. So live entries carry the wiki's growth. One demo cluster held 13 watching entries in 5,184 characters. Five were over 400. The wiki sat at 97% of the soft budget. The process does not cut a live hypothesis. Instead the size note (rule 29a) names up to `WIKI_LIVE_ENTRY_TARGETS` (3) largest watching entries with
   their character counts, within or over budget, and asks for a rewrite to `WIKI_LIVE_ENTRY_CHARS` (400) characters, read by the pure `wiki_live_entry_targets`. The report contract states the target and the ask. Taught, never enforced: no validation rule, no pass, no write-path change, no schema change (`wiki_version` stays 1). A process cap on live prose stays deferred to its own ADR if a soak still finds the wiki over `WIKI_CHAR_BUDGET`. Impl commit also syncs `README.md`'s working-set prose,
   `ARCHITECTURE.md`'s working-set prose, `AGENTS.md`'s test list, `how/reporting-pipeline.md` (the size-note row and the new symbol), and `how/project-structure.md` (the symbol inventory and the `test_wiki_budget.py` inventory)~~

@@ -19,6 +19,7 @@ frontmatter parsing], `apprise>=1.9` [DONE: #9 — multi-sink notifications;
 | model/engine | `make_model(*, timeout=REQUEST_TIMEOUT)`, `_disable_default_subagent` | `ChatOpenAI` construction at the request bound; deepagents harness profile to kill the default subagent |
 | output | `preview`, `notify`, `parse_notify_urls`, `report_notify_type`, `report_fields`, `REPORT_CONTRACT`, `wiki_size_note`, the notification-dedup symbols | Console/apprise output; report normalization; the reporting-pass instructions and the wiki size note |
 | egress | `egress_destinations`, `resolve_hosts`, `render_egress_policy` | The egress allowlist contract (`egress-control.md` rules 4–6, ADR 0030): derivation, resolution, rendering |
+| runbook index | `RUNBOOK_INDEX_FILE`, `RUNBOOK_INDEX_MAX_CHARS`, `RUNBOOK_SYMPTOM_KEYS`, `RUNBOOK_NOTE`, `parse_runbook_index`, `render_runbook_index`, `read_runbook_index`, `_runbook_url_error` | The curated offline runbook index (`runbooks.md` rules 1–9, ADR 0043): bounded YAML parsing, the deterministic model-facing render, the startup read, and the url form check shared with rule 12d [DONE: #41] |
 | shape pass | `shape_report` | Tool-free structured-output pass over the finished conversation, with the wiki repair modes |
 | wiki schema | `validate_wiki`, `stamp_wiki`, `frontmatter_patrol_count`, `expire_stale_entries`, `compact_anomaly_log`, `truncate_closed_entries`, `wiki_live_entry_targets`, `stamp_last_notified`, `carry_last_notified`, `wiki_budget_warnings`, `wiki_stats`, `wiki_churn` | Skeleton validation-on-write, frontmatter stamping, expiry, stats, compaction, caps, budget |
 | wiki git | `wiki_branch`, `ensure_wiki_repo`, `write_wiki_atomic`, `commit_wiki`, `push_wiki`, `wiki_history` | Wiki durability: repo init, atomic write, one commit per changing patrol, bounded best-effort push, read-only history |
@@ -68,6 +69,12 @@ Module detail:
   - Egress-policy constants: `EGRESS_POLICY_NAME` (`ols-patroller-egress`) and
     `EGRESS_DNS_NAMESPACES` (`openshift-dns`, `kube-system`; the cluster-DNS
     allowance of rule 6) [DONE: #34].
+  - Runbook-index surface [DONE: #41]: `RUNBOOK_INDEX_FILE` (`/runbooks.md`, the
+    in-memory path the model reads), `RUNBOOK_INDEX_MAX_CHARS` (20,000-character
+    cap, checked before parsing), `RUNBOOK_SYMPTOM_KEYS` (the five symptom
+    facets), `RUNBOOK_RECORD_KEYS` (the closed record key set), and
+    `RUNBOOK_NOTE` (the pinned conditional user-prompt note) — all hard-coded
+    (`runbooks.md` rules 1–7).
   - Read once at import; read at call time: the `PUSH_*` wiki-git bounds and the
     #40 working-set budgets — see Naming Conventions.
 - **prompts**
@@ -505,14 +512,24 @@ Other-path detail:
   harness is host-portable, shared through `tests/support.py` (`fake_cli`, `patrol_free_env`,
   `hostile_locale_env`): fake cluster CLIs are `.cmd`/Python launchers rather than POSIX shell
   scripts, test wiki fixtures write UTF-8, and a test asserting POSIX-only semantics is marked
-  explicitly
+  explicitly. `test_runbooks.py` (`#41`): the pinned constants and note, the
+  `parse_runbook_index` matrix (record/field naming, every problem in one
+  `ValueError`, the file-level vs record prefixes, the cap checked first, the
+  empty list), `render_runbook_index` determinism, the `runbook` pair validator
+  matrix (duplicate, scheme, host, whitespace, `|`, backtick, userinfo, form not
+  membership), the expiry/truncation preservation pins, the `REPORT_CONTRACT`
+  clause, and the startup config errors (flag and env, exit 1, before any wiki
+  touch, offline modes exempt) [DONE: #41].
 
 ## Key Entry Points
 
 - `uv run patrol.py` → `main()` → argparse → env check →
   `wiki_branch(CLUSTER_ID)` (a config error, after the offline modes and before
   any wiki touch) → `api_config_errors(API_SERVER, API_TOKEN)` (rule 12d, in the
-  same slot, before any wiki touch) → `configure_kubectl_target` (the private
+  same slot, before any wiki touch) → `read_runbook_index(Path(args.runbook_index
+  or PATROL_RUNBOOK_INDEX))` (rules 1–4: the opt-in index, flag over env, a
+  config error that names the setting, the path, and every problem, in the same
+  pre-wiki-touch slot) [DONE: #41] → `configure_kubectl_target` (the private
   kubeconfig for the process, removed in a `finally` at exit — including after a
   failed patrol) [DONE: #122] → resolve kubectl →
   `ensure_wiki_repo(wiki_path.parent, branch)` (git backing
