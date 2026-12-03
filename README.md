@@ -25,8 +25,8 @@ Prior-art landscape and positioning: see [`docs/prior-art.md`](docs/prior-art.md
 Plans are tracked in [GitHub issues and milestones](../../milestones), not in a
 document — v0.1 *in-cluster*, v0.2 *compounding wiki*, v0.3 *operational
 hardening*, v0.3.1 *reporting reliability*, v0.3.2 *notification cadence*, v0.3.3 *reporting-bound patch*, v0.3.4 *truncation-aware empty-wiki reason*,
-v0.4.0 *fleet memory & wiki usability*, plus a `future` milestone for unscheduled
-direction and research.
+v0.4.0 *fleet memory & wiki usability*, v0.4.1 *runbook references*, plus a
+`future` milestone for unscheduled direction and research.
 
 ## Run it
 
@@ -630,8 +630,9 @@ stack, so the findings below are described generically):
 
 - Pre-1.0 (single-file `patrol.py` heritage); fixtures are static and a real
   cluster exercises the loop differently.
-- Single cluster, single wiki per process: fleet/multi-cluster layout is
-  planned (#89 → #13).
+- One cluster per patrol process: fleet memory lives in one remote repo with a
+  branch per cluster (#89, #13), so a separate process (or Deployment) patrols
+  each cluster.
 - No per-scope cadence; the step and token budgets are the only cost controls.
 - The wiki is a plain git-backed markdown file by design — not MCP or vector
   memory (see #16 for the trigger that would revisit it).
