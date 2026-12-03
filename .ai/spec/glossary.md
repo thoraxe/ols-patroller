@@ -298,11 +298,10 @@ redefined here.
   exhausted 24000 completion tokens while the gateway window was not
   binding), v0.4.0 fleet
   memory & wiki usability (#89: one repo, one branch per cluster; #13: fleet
-  spoke push/hub read; #86: anomaly-log character cap; #87:
-  process-generated topology diagram; #106: the empty-wiki reason names bound
-  truncation; #119: a patrol that fails before its report notifies),
-  future (#12, #14–#16, #31); #41 (runbook references, stage 1)
-  lands in v0.4.1. Plans live
+  spoke push/hub read; #86: anomaly-log character cap; #106: the empty-wiki
+  reason names bound truncation; #119: a patrol that fails before its report
+  notifies), v0.4.1 runbook references, stage 1 (#41), future (#12, #14–#16,
+  #31, #87, #99, #131–#134). Plans live
   in GitHub issues; #9/#11 were promoted into v0.1 (#9's original dedup scope
   later moved to #35) and #20 slotted into v0.2
   after the first in-cluster acceptance run (PR #29 discussion); #39–#41
@@ -316,5 +315,5 @@ redefined here.
   slotted into v0.3. #85–#89 were filed from the v0.3.0 release soak and the
   #88 recurrence: the reporting-pass gateway ceiling, the over-budget wiki
   (prose/history and anomaly-log size), the multi-wiki single-repo layout,
-  and the mermaid-topology question; #85/#88 gate v0.3.1, the rest follow
-  in v0.4.0.
+  and the mermaid-topology question; #85/#88 gated v0.3.1, #86/#89 landed in
+  v0.4.0, and #87 stays a future research item.
