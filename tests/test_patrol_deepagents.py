@@ -2236,3 +2236,181 @@ def test_empty_runbook_index_seeds_nothing(tmp_path, monkeypatch, capsys):
     assert "RUNBOOK INDEX" not in prompt
     seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
     assert "not found" in seen.lower()
+
+
+# ------------------------------------------------- conversation growth (#138)
+
+def _tool_messages(request):
+    """The tool-result messages one request carries, in order."""
+    return [m for m in request.get("messages", []) if m.get("role") == "tool"]
+
+
+def test_conversation_compaction_shapes_the_model_request_not_the_report(
+        tmp_path, monkeypatch, capsys):
+    """Rule 8c (#138): above the trigger the model sees the tiered compaction —
+    the oldest result past the body window becomes a one-line note naming its
+    command, the next an excerpt, the newest ones whole — while the reporting
+    pass still receives the whole conversation: every result's text (its own
+    rule 7e compaction at 500 characters is separate) and every non-tool
+    message. The constants are read at call time, which is what lets this e2e
+    drive them."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    monkeypatch.setattr(patrol, "COMPACT_TRIGGER_TOKENS", 1)
+    monkeypatch.setattr(patrol, "COMPACT_KEEP_RESULTS", 1)
+    monkeypatch.setattr(patrol, "COMPACT_MAX_RESULTS", 2)
+    monkeypatch.setattr(patrol, "COMPACT_RESULT_CHARS", 20)
+    endpoint = ScriptedEndpoint(turns=[
+        _assistant_tool_call("kubectl_readonly", {"command": "get nodes"}, "call_1"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get clusteroperators"}, "call_2"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get namespaces"}, "call_3"),
+        _assistant_text("PATROL FINAL SUMMARY: sweep complete."),
+    ], report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+
+    turns = endpoint.agent_requests
+    assert len(turns) == 4, f"expected 4 agent turns, got {len(turns)}"
+
+    # turn 1: one result, inside the keep window — untouched
+    first = _tool_messages(turns[1])
+    assert len(first) == 1 and "compacted" not in first[0]["content"]
+    assert "worker-1   NotReady" in first[0]["content"]
+
+    # turn 2: two results — the older one is excerpted, the newest kept whole
+    second = _tool_messages(turns[2])
+    assert len(second) == 2
+    assert second[0]["content"].startswith(first[0]["content"][:10])
+    assert second[0]["content"].endswith(first[0]["content"][-10:])
+    assert "[compacted by the patroller: first 10 and last 10 of" in second[0]["content"]
+    assert "compacted" not in second[1]["content"]
+
+    # turn 3: three results — the oldest falls outside the 2-result body window
+    third = _tool_messages(turns[3])
+    assert len(third) == 3
+    assert third[0]["content"] == (
+        "[compacted away by the patroller: `get nodes` returned "
+        f"{len(first[0]['content'])} characters]")
+    assert "[compacted by the patroller: first 10 and last 10 of" in third[1]["content"]
+    assert "compacted" not in third[2]["content"]
+
+    # the reporting pass carries the whole conversation: no exploration
+    # compaction marker, all three results, and the untouched non-tool text
+    shapes = endpoint.shape_requests
+    assert len(shapes) == 1
+    assert len(_tool_messages(shapes[0])) == 3
+    report_payload = endpoint.tool_results(shapes[0])
+    assert "compacted by the patroller" not in report_payload
+    assert "compacted away by the patroller" not in report_payload
+    assert "worker-1   NotReady" in report_payload          # get nodes
+    assert "monitoring      4.16.7" in report_payload       # get clusteroperators
+    assert "demo-app                 Active" in report_payload  # get namespaces
+    conversation_text = endpoint.conversation_text(shapes[0])
+    assert "PATROL FINAL SUMMARY: sweep complete." in conversation_text
+
+    # the patrol still lands its report and its wiki
+    assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")
+    assert commit_count(wiki.parent) == 1
+
+
+def test_conversation_compaction_is_off_below_the_trigger(
+        tmp_path, monkeypatch, capsys):
+    """Rule 8c (#138): a short patrol never sees a marker — the pass runs only
+    above `COMPACT_TRIGGER_TOKENS`. The tier bounds are tightened so an
+    unconditional pass would visibly compact these results; the trigger stays
+    far above the conversation, so no marker may appear."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    monkeypatch.setattr(patrol, "COMPACT_KEEP_RESULTS", 1)
+    monkeypatch.setattr(patrol, "COMPACT_MAX_RESULTS", 2)
+    monkeypatch.setattr(patrol, "COMPACT_RESULT_CHARS", 20)
+    endpoint = ScriptedEndpoint(turns=[
+        _assistant_tool_call("kubectl_readonly", {"command": "get nodes"}, "call_1"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get clusteroperators"}, "call_2"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get namespaces"}, "call_3"),
+        _assistant_text("PATROL FINAL SUMMARY: sweep complete."),
+    ], report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+
+    seen = "\n".join(endpoint.tool_results(r) for r in endpoint.agent_requests)
+    assert "compacted by the patroller" not in seen
+    assert "compacted away by the patroller" not in seen
+    assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")
+
+
+def test_compaction_trigger_counts_the_whole_conversation(
+        tmp_path, monkeypatch, capsys):
+    """Rule 8c (#138): the trigger counts the conversation's messages, not just
+    its tool results. Here the wiki in the user mission alone crosses the
+    trigger while the two small tool results stay far below it, so the older
+    result is still excerpted."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    wiki.parent.mkdir(parents=True)
+    wiki.write_text(wiki_text() + "\n" + ("prior patrol prose. " * 2_000) + "\n",
+                    encoding="utf-8", newline="\n")
+    monkeypatch.setattr(patrol, "COMPACT_TRIGGER_TOKENS", 8_000)
+    monkeypatch.setattr(patrol, "COMPACT_KEEP_RESULTS", 1)
+    monkeypatch.setattr(patrol, "COMPACT_RESULT_CHARS", 20)
+    endpoint = ScriptedEndpoint(turns=[
+        _assistant_tool_call("kubectl_readonly", {"command": "get nodes"}, "call_1"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get clusteroperators"}, "call_2"),
+        _assistant_text("PATROL FINAL SUMMARY: sweep complete."),
+    ], report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+
+    turns = endpoint.agent_requests
+    assert len(turns) == 3
+    second = _tool_messages(turns[2])
+    assert len(second) == 2
+    assert "[compacted by the patroller: first 10 and last 10 of" in second[0]["content"]
+    assert "compacted" not in second[1]["content"]
+
+
+def _run_growth_patrol(tmp_path, monkeypatch, name, trigger):
+    """One dry-cluster patrol under the given compaction trigger, in its own
+    wiki directory so every run starts from the same seed wiki (identical
+    user-prompt length)."""
+    wiki = tmp_path / name / "wiki" / "cluster-wiki.md"
+    monkeypatch.setattr(patrol, "COMPACT_TRIGGER_TOKENS", trigger)
+    monkeypatch.setattr(patrol, "COMPACT_KEEP_RESULTS", 1)
+    monkeypatch.setattr(patrol, "COMPACT_MAX_RESULTS", 10)
+    monkeypatch.setattr(patrol, "COMPACT_RESULT_CHARS", 20)
+    endpoint = ScriptedEndpoint(turns=[
+        _assistant_tool_call("kubectl_readonly", {"command": "get nodes"}, "call_1"),
+        _assistant_tool_call("kubectl_readonly",
+                             {"command": "get clusteroperators"}, "call_2"),
+        _assistant_text("PATROL FINAL SUMMARY: sweep complete."),
+    ], report=REPORT)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+    return endpoint
+
+
+def test_compaction_trigger_boundary_is_strictly_exceeded(
+        tmp_path, monkeypatch, capsys):
+    """Rule 8c (#138): the gate is `>`, not `>=`, and the count is the sum of
+    the stored messages' character lengths over 4 (tool-call arguments and the
+    system prompt excluded). Measured from an uncompacted run, the same
+    conversation at exactly the count stays whole; one token lower compacts.
+    The system message is left out of the measurement, so an implementation
+    that counts it fails the `at` leg."""
+    measure = _run_growth_patrol(tmp_path, monkeypatch, "measure", 10 ** 9)
+    chars = sum(len(m.get("content") or "")
+                for m in measure.agent_requests[2]["messages"]
+                if m.get("role") != "system")
+    count = chars // 4
+
+    at = _run_growth_patrol(tmp_path, monkeypatch, "at", count)
+    seen = "\n".join(endpoint_tool_text(at))
+    assert "compacted" not in seen, "a count equal to the trigger must not fire"
+
+    above = _run_growth_patrol(tmp_path, monkeypatch, "above", count - 1)
+    seen = "\n".join(endpoint_tool_text(above))
+    assert "[compacted by the patroller: first 10 and last 10 of" in seen, (
+        "a count above the trigger must fire")
+
+
+def endpoint_tool_text(endpoint):
+    """The tool-result text of every agent request, in order."""
+    return [endpoint.tool_results(r) for r in endpoint.agent_requests]

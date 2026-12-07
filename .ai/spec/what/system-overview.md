@@ -49,7 +49,7 @@ wrong. It is a hacky single-file PoC (`patrol.py`, deepagents engine) tracked in
 ### Component Inventory
 
 7. **Patrol engine** — deepagents agent loop, tool surface, step budget, termination,
-   dry-cluster mode (`patrol-engine.md`).
+   dry-cluster mode, conversation compaction [PLANNED: #138] (`patrol-engine.md`).
 8. **Read-only guard** — the single cluster tool `kubectl_readonly`: verb whitelist,
    Secret-access ban (all Secret access — names and metadata included, not just
    values) [DONE: #33], raw-path (`--raw`) refusal, local-file/credential-flag
@@ -210,6 +210,9 @@ In-cluster, the image's default command is `--loop --interval 21600 --wiki
 Hard-coded constants (not env-configurable): `OUT_CAP` = 15,000 chars of tool output
 fed back to the model (the cap envelope; the truncated view itself is head+tail —
 `OUT_HEAD` 9,000 / `OUT_TAIL` 5,000, `kubectl-guard.md` rule 11 [DONE: #10]);
+the conversation-growth bounds `COMPACT_TRIGGER_TOKENS` = 16,000,
+`COMPACT_KEEP_RESULTS` = 1, `COMPACT_RESULT_CHARS` = 1,000, and
+`COMPACT_MAX_RESULTS` = 10 (`patrol-engine.md` rule 8c) [PLANNED: #138];
 the prompt's soft turn target `SOFT_TARGET_TURNS` = 20, decoupled from the hard
 `max_steps` budget (`patrol-engine.md` rule 8a) [DONE: #10]; model temperature 0.3, completion-token bounds —
 `REQUEST_MAX_TOKENS` 16000 per exploration turn, `REPORT_MAX_TOKENS` 28000
@@ -268,6 +271,7 @@ documents). Milestone shape:
 | v0.3.3 (#101) | Reporting-bound patch: `REPORT_MAX_TOKENS` 24000 → 28000 — the first attempt exhausted 24000 completion tokens on the v0.3.2 soak while the gateway window was nowhere near binding, so the bound gains reasoning-variance headroom; #97's cheap shape, the 900 s request bound, and the `bound B tokens` diagnostic are unchanged (rule 8b, ADR 0036) |
 | v0.4.0 (#13, #86, #89, #106, #119) | Fleet memory & wiki usability: one remote repo holds many cluster wikis via per-cluster branches (#89, blocking #13's spoke-push/hub-read leg), anomaly-log character cap (#86), a pre-report patrol failure that notifies instead of staying silent (#119), and the empty-wiki reason naming bound truncation (#106) |
 | v0.4.1 (#41) | Runbook references, stage 1 (`runbooks.md` rules 1–9, ADR 0043): a curated offline index gives the model candidate links. A match is cached as an entry's `runbook:` link (`wiki-memory.md` rule 12d). No fetch, no new tool, no egress destination. The topology diagram (#87) and the runbook follow-ups (#131–#134) stay in the future backlog |
+| v0.4.2 (#138) | Patrol-reliability patch (`patrol-engine.md` rules 3g and 8c, ADR 0044): the prompt teaches windowed log pulls. The process compacts the model-facing conversation above 16,000 approximate tokens. The token budget default stays 500,000. Acceptance is a soak, not a raised bound |
 | future (#12, #14–#16, #31, #87, #99, #131–#134) | Remediation handoff to AgenticRuns (+ its optional-module shape, #31), CRD dispatcher, pluggable investigation engine, MCP-memory decision record, topology diagram (#87), pluggable wiki backend (#99), runbook retrieval and its follow-ups (#131–#134) |
 
 - **v0.3 (#10, #33, #34, #35, #63, #67)** — Operational hardening: cost control (token soft-stop, soft turn target decoupled from the hard budget, head+tail truncation; scoping settled whole-cluster by ADR 0027), secret hardening — all Kubernetes Secret access and the local-file/credential-flag bypass banned in the guard + taught in the prompt/report contract (#33, ADR 0028), data-exfiltration prevention — the derived default-deny egress allowlist plus the guard's endpoint-override refusal (#34,

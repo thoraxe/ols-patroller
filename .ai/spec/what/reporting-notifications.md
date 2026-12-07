@@ -587,6 +587,10 @@ entry whose status and severity are unchanged is wiki-only.
     asks for, so the tool payload shrink is free at the report's fidelity. There is nothing
     left for a retry to shrink, which is why rule 7g loses its smaller
     cap (see that rule).]
+    [PLANNED: #138 — the exploration-side compaction of `patrol-engine.md`
+    rule 8c shapes only the model-facing exploration request. The stored
+    conversation this pass reads is unchanged, and rule 7e's own compaction
+    still applies to it.]
 7f. **Visible failure timing and gateway classification** [DONE: #66].
     Every attempt-failure log line (rules 7/7b/7c — the pass's internal
     retry, in every mode) carries the attempt's elapsed wall-time:
@@ -1042,6 +1046,7 @@ entry whose status and severity are unchanged is wiki-only.
 
 | Ticket | Summary |
 |---|---|
+| #138 | Rule 7e notes that exploration compaction (`patrol-engine.md` rule 8c) shapes only the model-facing request. This pass still reads the unchanged stored conversation and compacts it as before |
 | ~~#41~~ | ~~The contract carries the runbook pair (`wiki-memory.md` rule 12d, `runbooks.md`): copy a matched index record's `url` into an entry's `runbook:` pair, link only, never inline a body, never fetch~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
 | ~~#119~~ | ~~Pre-report failure notification~~ |

@@ -21,7 +21,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     instead. This is teaching aligned with the guard (`kubectl-guard.md` rules
     5–6), not a substitute for it.
 3. Patrol order mandated by the prompt: (1) map topology (operators, key workloads,
-   namespaces, wiring) with the layered sweep (rules 3a–3e) [DONE: #20 — was
+   namespaces, wiring) with the layered sweep (rules 3a–3e and 3g) [DONE: #20 — was
    "a broad sweep first"], then drill into anything suspicious; (2) compare
    against the wiki for drift — Watch-list entries carry `recheck:`
    commands (`wiki-memory.md` rule 12a), the read-only invocations that re-verify
@@ -98,6 +98,18 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     contain is rule 29b's business. ADR
     `decisions/0032-no-patrol-history-prose.md` records the
     teach-don't-strip decision.
+3g. **Log pulls are windowed and never repeated** [PLANNED: #138]. The
+    system prompt teaches one log-specific rule. The clause sits
+    immediately after rule 3d's field-selection paragraph, inside rule 3's
+    step (1). The clause is:
+    "Logs are the most expensive read: a log pull stays in the conversation
+    and costs every later turn. Window logs hard — start with a narrow
+    `--since-time` (RFC3339) or `--tail=N`, and never pull a whole history.
+    Never pull the same window twice: a second pull is a different window or
+    a different pod. Stop widening once the pattern is established."
+    For this teaching, only the prompt changes. The guard keeps permitting
+    every legal `logs` form (ADR 0016), and no new configuration surface
+    appears.
 4. When done exploring, the model stops calling tools and writes a plain-text final
    summary (findings with severity and evidence, wiki corrections, what the next
    patrol should watch) — a separate reporting step formats the structured report.
@@ -152,11 +164,65 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     truncation on node stats dumps), so the bound is cumulative too — per-turn
     caps bound the wrong thing, and a warn-only alarm does not stop in-flight
     spend (ADR 0027).
-9. A patrol ends either naturally (the model's plain-text summary) or by exhausting
-   the step budget — or by the token soft-stop (rule 8b, [DONE: #10]), which
-   shares the budget-cut path; **all paths flow through the same reporting pass** —
-   there is no salvage special-case (asserted by the in-repo fake-model e2e [DONE:
-   #4]).
+8c. **Bounded conversation growth** [PLANNED: #138]. The process compacts
+    the conversation the model sees before an exploration model call. The process owns the
+    gate. It calls the pure transform on the model-facing request only when
+    the conversation's approximate token count exceeds
+    `COMPACT_TRIGGER_TOKENS` (16,000). The count is the sum of the stored
+    messages' character lengths, divided by 4 and rounded down. Tool-call
+    arguments and the system prompt do not count. A message with no content
+    contributes 0. The count is measured on the stored list, before the
+    transform. The transform itself is ungated. It always applies these
+    tiers, newest first:
+    - The newest `COMPACT_KEEP_RESULTS` (1) tool result keeps its full body.
+    - Only the newest `COMPACT_MAX_RESULTS` (10) results carry a body. Every
+      older result becomes one line, whatever its length:
+      ``[compacted away by the patroller: `{command}` returned {total} characters]``.
+      `{command}` takes the first value that exists, in this order: the
+      paired tool call's `command` argument, the call's tool name, the result
+      message's `name`, then `tool`.
+    - Inside that window, the results after the newest
+      `COMPACT_KEEP_RESULTS` are excerpted when they are longer than
+      `COMPACT_RESULT_CHARS`. An excerpt keeps half the cap from each end, so
+      a log result's recent tail survives. The head is the cap divided by 2,
+      rounded down. The tail is the cap minus the head. The layout is the
+      first half, one newline, the marker line, one newline, then the last
+      half. The marker is a single line: `[compacted by the patroller: first
+      {head} and last {tail} of {total} characters kept]`.
+    - A result at or under `COMPACT_RESULT_CHARS` inside the window passes
+      through unchanged, with no marker.
+    - Every message keeps its order, role, and `tool_call_id`.
+    - Non-tool messages pass through verbatim, object identity included.
+
+    The transform accepts langchain message objects and plain dicts, as the
+    reporting pass's compaction does (`reporting-notifications.md` rule 7e).
+    A dict assistant message pairs through its `tool_calls` entries, and the
+    command is the JSON-decoded `function.arguments` value. The transform is
+    pure: no model call, no guard change, and no change to the stored message
+    list. The reporting pass reads that
+    unchanged stored conversation, and `reporting-notifications.md` rule 7e
+    then compacts it as before. The four constants are hard-coded and read at
+    call time, never env-configurable (ADR 0027). The
+    `[patrol] tokens: in=… out=…` console line states the measured per-patrol
+    cost of exploration, so a soak can check the fix. The line is existing
+    behavior (#10), and it counts exploration turns only.
+
+    Rationale (real-run evidence, #138): three of six measured patrols
+    exhausted the 500,000-token soft-stop (rule 8b) on one etcd log
+    investigation. No single result hit `OUT_CAP`. The accumulated
+    conversation cost about 22,000 input tokens per turn for about 25 turns.
+    So a normal incident truncated the sweep, and the wiki recorded a partial
+    view as current.
+
+    The cap and the trigger are tuned for margin, not for the bare fit. One
+    full result and a head+tail excerpt band cost about 12,500 tokens per
+    turn, so a 30-turn patrol stays near 375,000 input tokens. An excerpt
+    keeps both ends because a log's diagnostic end is its tail (ADR 0027).
+    ADR 0044 records the arithmetic.
+9. A patrol ends in one of three ways: the model's summary, the step budget,
+   or the token soft-stop (rule 8b, [DONE: #10]). Every path flows through the
+   same reporting pass. There is no salvage special-case (asserted by the
+   in-repo fake-model e2e [DONE: #4]).
 10. A budget-cut report covers only what was actually observed; tool calls that never
     executed are marked "not executed" in the conversation fed to the reporting pass.
 
@@ -177,7 +243,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 13. With `--dry-cluster`, commands are answered from canned fixtures keyed by
     substring of the command (first match wins). The fixture set models the
-    taught sweep (rules 3a–3c) so `--dry-cluster` exercises the patterns the
+    taught sweep (rules 3a–3c and 3g) so `--dry-cluster` exercises the patterns the
     prompt teaches [DONE: #20 — before #20 the fixtures were only `version`,
     `get clusteroperators`, `get nodes`, `get namespaces`, `get pods -A`, and
     `get agenticruns`]:
@@ -202,6 +268,11 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     - Warning events (rule 3a layer 6): `type=Warning` — a warnings-only
       events table naming the demo's two problems (the crash-loop `BackOff`,
       the NotReady worker's `NodeNotReady`).
+    - The windowed log pull (rule 3g) [PLANNED: #138]: keyed on
+      `--since-time` and on `--tail=`, both returning the same recent lines
+      of the crash-looping demo pod. The last line is the refused database
+      connection that drives the restart loop:
+      `ERROR: dial tcp 10.131.0.7:5432: connect: connection refused`.
 13a. **Sweep-fixture keying and order** [DONE: #20].
     - Sweep keys precede the flat `get pods -A` key in the table: every
       problem-pod sweep command contains the substring `get pods -A`, so with
@@ -213,6 +284,10 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
       unfiltered event firehose is rule 3a layer 6's anti-pattern, and dry
       mode deliberately does not serve it — a flat `get events` query gets
       rule 14's no-fixture message.
+    - The log fixture is keyed on `--since-time` and `--tail=`, not on
+      `logs` [PLANNED: #138]. The taught form is the windowed pull (rule 3g).
+      So a flat log pull gets rule 14's no-fixture message, like the
+      `type=Warning` precedent.
 14. An unmatched dry-cluster command returns a "no fixture" message that lists the
     available fixtures and instructs the model to treat the resource as absent and
     not retry command variations.
@@ -231,6 +306,10 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 - `SOFT_TARGET_TURNS` — the prompt's soft turn target, 20 (hard-coded, not
   env-configurable — retuning it is a spec change, not a config knob; ADR 0027)
   [DONE: #10]
+- `COMPACT_TRIGGER_TOKENS` 16,000, `COMPACT_KEEP_RESULTS` 1,
+  `COMPACT_RESULT_CHARS` 1,000, `COMPACT_MAX_RESULTS` 10 — the rule 8c
+  conversation-growth bounds (hard-coded, read at call time, not
+  env-configurable) [PLANNED: #138]
 - Engine constants (not configurable): temperature 0.3, completion-token
   bounds — `REQUEST_MAX_TOKENS` 16000 per exploration turn,
   `REPORT_MAX_TOKENS` 28000 per structured reporting/repair call
@@ -256,6 +335,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
+| #138 | Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000 |
 | ~~#41~~ | ~~The user prompt carries the runbook note when an index is configured (rule 11; `runbooks.md`), and the agent state holds the index as an in-memory file the model reads with `read_file`. No new tool, no tool-surface change~~ |
 | ~~#101~~ | ~~The engine-constants line above carries `REPORT_MAX_TOKENS` **28000**~~ |
 | ~~#97~~ | ~~The reporting/repair completion bound drops to `REPORT_MAX_TOKENS` 24000 in the engine-constants line above~~ |
@@ -281,3 +361,18 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
   config surface~~
 - **~~#85~~** — ~~Prompt teaching that the wiki records current state, not patrol history (rule 3f; the behavior is `wiki-memory.md` rule 29b, the contract text `reporting-notifications.md` rule 5, ADR 0032): the system prompt carries one clause naming git history as the record of what changed when and asking for current state only — no per-patrol headline, no `History:` list, no "as of patrol #N" chronology — plus the short-intro instruction. Teaching only: no new config surface, no guard
   change, rule 3's patrol-order wording unchanged. Impl commit also syncs `AGENTS.md`'s test list and `how/project-structure.md`'s `SYSTEM_PROMPT` row (its teaching list gains rule 3f)~~
+- **#138** — Two halves, one contract (ADR 0044). The prompt teaches the
+  windowed, never-repeated log pull (rule 3g). The process compacts the
+  model-facing conversation (rule 8c). The newest tool result stays whole.
+  The next nine keep a 1,000-character head+tail excerpt plus a marker. Older
+  ones become a one-line note naming the command. The pass runs only above
+  16,000 approximate conversation tokens. It never calls the model, and it never
+  mutates the stored conversation. So the reporting pass still carries every
+  observation. The dry-cluster fixture set gains a windowed log pull under two
+  keys (rule 13). The token budget default stays 500,000. At the compaction
+  floor a 30-turn patrol costs about 375,000 input tokens. So the fix must
+  show up in a soak, not in a raised budget. Impl commit also syncs
+  `AGENTS.md`'s test list, `how/agent-engine.md`, and
+  `how/project-structure.md`. Those files gain the middleware wiring, the
+  cost-accounting note, the compaction function and middleware entries, the
+  four constants, and the `tests/test_conversation_growth.py` row.
