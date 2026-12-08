@@ -157,6 +157,9 @@ redefined here.
   verbatim plus the observed report's findings, asking for a minimal merge —
   the old wiki rewritten with the findings folded in. Its own findings are
   never delivered (it never saw the cluster); only its wiki is used.
+  [PLANNED: #137 — the pass is chunked over the old wiki's designated
+  sections (`reporting-notifications.md` rule 7d's amendment); the merge ask
+  and the findings ride each chunk prompt.]
 - **Minimal write** — the model-free fallback behind the wiki-repair pass
   (#60, ADR 0022) and behind total reporting failure (#66, ADR 0024, rule
   33): when both model attempts fail to emit a wiki — or the reporting
@@ -168,11 +171,24 @@ redefined here.
 - **Shape pass** — the tool-free structured-output pass (`shape_report`) that
   converts a finished patrol conversation into the typed `PatrolReport`. Same
   pattern as the OLS agentic sandbox.
+  [PLANNED: #137 — the pass emits across a sequence of calls: the head call
+  plus the wiki-chunk calls below.]
+- **Head call** — the shape pass's first call in report mode (#137): a
+  `ReportHead` schema returning the findings and notifications only. The
+  repair modes make no head call.
+- **Wiki chunk** — one wiki-chunk call of the shape pass (#137): a `WikiChunk`
+  schema returning designated sections of the wiki, the first chunk also the
+  frontmatter. The pure `plan_wiki_chunks` fixes the section plan; the pure
+  `assemble_wiki` joins the accepted chunks.
+- **Patrol completion budget** — `REPORT_PATROL_TOKENS` (60000, #137): the
+  completion tokens the report pass may spend per patrol across its calls and
+  retries. At or above it the pass stops; the findings deliver and the wiki
+  stays unchanged.
 - **Ceiling-aware retry** — the shape pass's attempt 2 when attempt 1 failed at
   the model gateway's ~900 s request ceiling (#88, `reporting-notifications.md`
   rule 7g): it discards the attempt-1 message list, rebuilds its base from the
   raw conversation at the single `SHAPE_TOOL_KEEP` compaction cap, and appends
-  a corrective asking for the same `PatrolReport` stated without padding — the
+  a corrective asking for the same report stated without padding — the
   FULL `updated_wiki`, findings at one line each, no prose around the report —
   `REPORT_CONTRACT` re-stated after it, the rule-29a size note last. Since #97
   the first attempt already carries that cheap shape (500-character tool
@@ -180,6 +196,9 @@ redefined here.
   shrinks, and its corrective asks for the FULL `updated_wiki` *without
   padding* — never a shorter wiki (rule 5's completeness clause). Non-gateway
   failures keep the append-only retry.
+  [PLANNED: #137 — the retry is per call over the `ReportHead`/`WikiChunk`
+  schemas (rule 7j), and the head call's ceiling retry carries no size note
+  (rule 6a moves the note to the wiki-chunk calls).]
 - **First-attempt-cheap shape** (#97, ADR 0034; bound retuned by #101, ADR 0036) —
   the reporting pass's default
   request, not just its recovery: one `SHAPE_TOOL_KEEP` cap (500 characters)
@@ -309,7 +328,8 @@ redefined here.
   spoke push/hub read; #86: anomaly-log character cap; #106: the empty-wiki
   reason names bound truncation; #119: a patrol that fails before its report
   notifies), v0.4.1 runbook references, stage 1 (#41), v0.4.2
-  patrol-reliability patch (#138), future (#12, #14–#16,
+  patrol-reliability patch (#138; #137: the reporting pass emits chunked
+  with a per-patrol completion budget), future (#12, #14–#16,
   #31, #87, #99, #131–#134). Plans live
   in GitHub issues; #9/#11 were promoted into v0.1 (#9's original dedup scope
   later moved to #35) and #20 slotted into v0.2

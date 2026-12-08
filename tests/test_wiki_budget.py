@@ -850,8 +850,13 @@ class _StubShapeModel:
         return _Structured()
 
 
-def _report(wiki):
-    return patrol.PatrolReport(findings=[], notifications=[], updated_wiki=wiki)
+def _head(findings=(), notifications=()):
+    return patrol.ReportHead(findings=list(findings),
+                             notifications=list(notifications))
+
+
+def _chunk(content):
+    return patrol.WikiChunk(content=content)
 
 
 def _prompt(stub):
@@ -859,35 +864,39 @@ def _prompt(stub):
 
 
 def test_shape_pass_appends_size_note_after_the_contract_for_on_disk_wiki():
-    """Rule 29a (#67): the report pass appends the on-disk wiki's size note
-    after REPORT_CONTRACT, a blank line between — the model sees the number
-    it is being asked to shrink."""
+    """Rule 29a (#67, chunked by #137): the size note rides the wiki-chunk
+    calls' final user message, after REPORT_CONTRACT, a blank line between
+    — the model sees the number it is being asked to shrink. Rule 6a: the
+    head call carries no note."""
     old = build_wiki()
-    stub = _StubShapeModel([_report("full wiki")])
+    stub = _StubShapeModel([_head(), _chunk(old)])
     result = asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False, current_wiki=old))
-    assert result.updated_wiki == "full wiki"
-    prompt = _prompt(stub)
+    assert result.updated_wiki == old
+    head_prompt = stub.prompts[0][-1]["content"]
+    chunk_prompt = stub.prompts[1][-1]["content"]
+    assert "Current wiki size:" not in head_prompt
     note = patrol.wiki_size_note(old)
-    assert note and prompt.endswith("\n\n" + note)
-    assert prompt.count("Current wiki size:") == 1
+    assert note and chunk_prompt.endswith("\n\n" + note)
+    assert chunk_prompt.count("Current wiki size:") == 1
 
 
 def test_shape_pass_no_size_note_without_current_wiki():
     """Rule 29a (#67): empty content (no wiki in play) renders no note —
     existing callers that pass no `current_wiki` are unchanged."""
-    stub = _StubShapeModel([_report("full wiki")])
+    stub = _StubShapeModel([_head(), _chunk(build_wiki())])
     asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False))
-    assert "Current wiki size:" not in _prompt(stub)
+    for prompt in stub.prompts:
+        assert "Current wiki size:" not in prompt[-1]["content"]
 
 
 def test_validation_repair_size_note_describes_the_rejected_wiki():
-    """Rule 29a (#67): the validation-repair pass reports the rejected wiki
-    it is asked to fix — not the on-disk wiki."""
+    """Rule 29a (#67, chunked by #137): the validation-repair chunk calls
+    report the rejected wiki they are asked to fix — not the on-disk wiki."""
     on_disk = build_wiki()
-    rejected = big_wiki(target=25_000)
-    stub = _StubShapeModel([_report("fixed wiki")])
+    rejected = build_wiki(watch=[entry(id="W-9", prose="  extra prose " * 40)])
+    stub = _StubShapeModel([_chunk(rejected)])
     asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False,
         current_wiki=on_disk, repair=(rejected, ["bogus_key: 1"])))
@@ -897,20 +906,22 @@ def test_validation_repair_size_note_describes_the_rejected_wiki():
 
 
 def test_shape_pass_size_note_persists_on_the_retry():
-    """Rule 29a (#67): the size note describes the wiki-in-play, not the
-    response — it appears exactly once on the corrective retry too."""
+    """Rule 29a (#67, chunked by #137): the size note describes the
+    wiki-in-play, not the response — it appears exactly once on the chunk's
+    corrective retry too, last."""
     old = build_wiki()
-    stub = _StubShapeModel([RuntimeError("nope"), _report("full wiki")])
+    stub = _StubShapeModel([RuntimeError("nope"), _head(),
+                            _chunk(""), _chunk(old)])
     result = asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False, current_wiki=old))
-    assert result.updated_wiki == "full wiki"
+    assert result.updated_wiki == old
     note = patrol.wiki_size_note(old)
-    assert len(stub.prompts) == 2
-    for prompt in stub.prompts:
+    assert len(stub.prompts) == 4
+    assert "not a valid PatrolReport" in stub.prompts[1][-1]["content"]
+    for prompt in (stub.prompts[2], stub.prompts[3]):
         content = prompt[-1]["content"]
         assert content.endswith("\n\n" + note)
         assert content.count("Current wiki size:") == 1
-    assert "not a valid PatrolReport" in stub.prompts[1][-1]["content"]
 
 
 def test_wiki_repair_pass_carries_no_size_note():
@@ -918,11 +929,11 @@ def test_wiki_repair_pass_carries_no_size_note():
     its ask is a minimal merge preserving the old wiki (bar the
     patrol-history prose rule 29b drops), so a prune instruction would
     contradict it."""
-    stub = _StubShapeModel([_report("merged wiki")])
+    stub = _StubShapeModel([_chunk(build_wiki())])
     asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False,
         current_wiki=big_wiki(target=25_000),
-        wiki_repair=("OLD WIKI", [], [])))
+        wiki_repair=(build_wiki(), [], [])))
     prompt = _prompt(stub)
     assert "Current wiki size:" not in prompt
     assert "Largest live entries" not in prompt  # the #117 ask rides the note
@@ -935,7 +946,7 @@ def test_validation_repair_live_clause_describes_the_rejected_wiki():
     on_disk = build_wiki(watch=[live_entry("W-1", 700)])
     rejected = build_wiki(watch=[live_entry("W-2", 800)],
                           anomaly=[live_entry("A-1", 900)])
-    stub = _StubShapeModel([_report("fixed wiki")])
+    stub = _StubShapeModel([_chunk(rejected)])
     asyncio.run(patrol.shape_report(
         stub, [HumanMessage("mission")], budget_cut=False,
         current_wiki=on_disk, repair=(rejected, ["bogus_key: 1"])))

@@ -1,5 +1,5 @@
 """Empty PatrolReport — the wiki-required contract and its classification
-(#51 spec PR).
+(#51 spec PR; flipped to the chunked pass by #137).
 
 Real-cluster validation caught the failure twice: a local patrol
 delivered 8 findings but omitted `updated_wiki` (the field's lenient
@@ -11,27 +11,32 @@ anything" from "the model failed to emit what it meant to".
 
 The contract (reporting-notifications.md rules 5 + 7b, ADR 0019): the
 report contract requires `updated_wiki` on every report ("nothing
-changed" is expressed by returning the wiki unchanged, never by
-omitting it); a parsed result with an empty `updated_wiki` is a failed
-reporting attempt — one retry with a corrective message naming the
-empty wiki; a still-empty retry delivers its findings, writes nothing,
-and warns on stderr. The pydantic field keeps its lenient default (the
-parser never enforces — findings survive a wiki-omitting parse).
+changed" is expressed by returning the wiki unchanged, never by omitting
+it); a parsed result with an empty `updated_wiki` is a failed reporting
+attempt — one retry with a corrective message naming the empty wiki; a
+still-empty retry delivers its findings, writes nothing, and warns on
+stderr. The pydantic field keeps its lenient default (the parser never
+enforces — findings survive a wiki-omitting parse).
 
-Driven here against `shape_report` directly with a stub structured
-model; the wiring-level e2e (warning, no write, findings preserved)
-lives in test_patrol_deepagents.py. The empty-result reason
-classification (#63, rule 7c) is also driven here: the pure classifier
-matrix over fake raw responses, and the shape pass's attempt-failure
-log lines carrying the classified reason plus (#88, rule 7f) the
-attempt's token counts and (#97) the completion bound it ran under —
-flipped to 28000 by #101.
+Since #137 the pass emits chunked (rules 6a/7j): the classification
+generalizes to the wiki-chunk call — a parsed chunk with empty `content`
+is the failed attempt, its reason keeps rule 7b's `empty wiki` wording
+(qualified by rule 7h at the bound), and a chunk sequence that never
+completes arrives at the tail as an empty `updated_wiki`, so the warning
+and the wiki-repair net behind it are unchanged. Driven here against
+`shape_report` with a stub structured model serving the head and chunk
+calls; the wiring-level e2e lives in test_patrol_deepagents.py. The
+empty-result reason classification (#63, rule 7c) is also driven here:
+the pure classifier matrix over fake raw responses, and the per-call
+attempt-failure log lines carrying the classified reason plus (#88,
+rule 7f) the attempt's token counts and (#97) the completion bound it
+ran under — flipped to 28000 by #101.
 
 The bound-truncation qualifier (#106, rule 7h) is driven here too: the
-parsed-empty-wiki reason names the truncation (`empty wiki (truncated at
+parsed-empty-chunk reason names the truncation (`empty wiki (truncated at
 max_tokens)`) when the attempt reached its completion bound on rule 7c's
 owned predicate, in every mode of the pass — with the retry, corrective,
-last-parsed return, and unqualified under-bound wording pinned as
+findings-preserving return, and unqualified under-bound wording pinned as
 unchanged.
 
 Run: uv run --group dev pytest tests/ -q
@@ -71,9 +76,9 @@ def test_report_contract_requires_the_wiki():
 # ------------------------------------------------- shape-pass matrix
 
 class _StubShapeModel:
-    """A model stub for shape_report: with_structured_output returns a
-    structured runnable whose ainvoke serves scripted results (an entry
-    may be an exception, raised) and records every prompt it received.
+    """A model stub for the chunked shape pass (#137): with_structured_output
+    returns a structured runnable whose ainvoke serves scripted results (an
+    entry may be an exception, raised) and records every prompt it received.
     It accepts (and records) the include_raw kwarg of #63 — the pass's
     observability seam. A served dict with a "parsed" key is an
     include_raw envelope; anything else is a directly-parsed result."""
@@ -98,8 +103,33 @@ class _StubShapeModel:
         return _Structured()
 
 
-def _report(wiki):
-    return patrol.PatrolReport(findings=[], notifications=[], updated_wiki=wiki)
+SECTIONS = ["Topology", "Baselines", "Watch-list", "Open questions",
+            "Anomaly log"]
+
+
+def _wiki():
+    """A small valid-shaped wiki — one chunk on the section plan."""
+    parts = ["---\nwiki_version: 1\ncluster_id: c\npatrol_count: 1\n"
+             "last_patrol: null\n---\n\n# Cluster Wiki\n"]
+    for name in SECTIONS:
+        parts.append(f"\n## {name}\nfiller\n")
+    return "".join(parts)
+
+
+GOOD_WIKI = _wiki()
+
+
+def _finding(summary="worker-1 NotReady"):
+    return {"severity": "warn", "summary": summary, "evidence": ""}
+
+
+def _head(findings=(), notifications=()):
+    return patrol.ReportHead(findings=list(findings),
+                             notifications=list(notifications))
+
+
+def _chunk(content):
+    return patrol.WikiChunk(content=content)
 
 
 def _shape(stub):
@@ -107,81 +137,74 @@ def _shape(stub):
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False))
 
 
-def test_empty_wiki_result_is_retried_with_named_corrective():
-    """Rule 7b: an empty-updated_wiki result is a failed attempt — one
-    retry whose corrective message names the empty wiki; a good retry
-    recovers. Rule 7b's #85 amendment: the corrective repeats rule 5's
-    *narrowed* copy-verbatim ask, never the unqualified one."""
-    stub = _StubShapeModel([_report(""), _report("full wiki")])
+def test_zero_findings_head_never_retries():
+    """Rule 7b's keying guard, chunked (#137): the classification keys on
+    the wiki content alone — a head with zero findings is a legal outcome
+    (a clean cluster) and never triggers a retry; a good chunk completes
+    the pass in its two calls."""
+    stub = _StubShapeModel([_head(), _chunk(GOOD_WIKI)])
     result = _shape(stub)
-    assert result.updated_wiki == "full wiki"
-    assert len(stub.prompts) == 2
-    corrective = stub.prompts[1][-1]["content"]
-    assert "updated_wiki" in corrective
-    assert "empty" in corrective.lower()
-    assert "not a valid PatrolReport" not in corrective  # distinct from rule 7's
-    flat = " ".join(corrective.split())
-    assert NO_HISTORY_COPY_CLAUSE in flat, (
-        "the empty-wiki corrective must repeat the narrowed copy-verbatim ask")
-    assert "copy unchanged sections verbatim." not in flat
-
-
-def test_double_empty_wiki_returns_the_report():
-    """Rule 7b: a still-empty retry is not discarded — the report (its
-    findings) returns to the caller, which warns and writes nothing."""
-    first, second = _report(""), _report("")
-    stub = _StubShapeModel([first, second])
-    result = _shape(stub)
-    assert result is second
+    assert result.updated_wiki == GOOD_WIKI
+    assert result.findings == []
     assert len(stub.prompts) == 2
 
 
-def test_repair_pass_empty_wiki_is_retried_too():
-    """Rule 7b's repair clause: the repair pass shares the empty-wiki
-    classification — a repaired report with an empty wiki is retried the
-    same way (named corrective) before the keep-old-wiki outcome applies."""
-    stub = _StubShapeModel([_report(""), _report("fixed wiki")])
-    result = asyncio.run(patrol.shape_report(
-        stub, [{"role": "user", "content": "patrol transcript"}],
-        budget_cut=False, repair=("rejected wiki", ["error one"])))
-    assert result.updated_wiki == "fixed wiki"
-    assert len(stub.prompts) == 2
-    corrective = stub.prompts[1][-1]["content"]
-    assert "updated_wiki" in corrective
-    assert "empty" in corrective.lower()
-
-
-def test_empty_wiki_then_exception_returns_the_parsed_report():
-    """Rule 7b's composition rule: the pass returns the last result that
-    parsed — an empty-wiki attempt followed by an exception still
-    delivers the parsed report's findings (None only when nothing
-    parsed)."""
-    parsed = _report("")
-    stub = _StubShapeModel([parsed, RuntimeError("endpoint hung")])
+def test_head_parse_failure_keeps_the_generic_retry_message():
+    """Rule 7 (unchanged by #51, per-call since #137): an exception or None
+    head result keeps the generic corrective message and the one-retry
+    bound; a good retry recovers and the pass continues to the chunks."""
+    stub = _StubShapeModel([RuntimeError("endpoint hung"), _head(),
+                            _chunk(GOOD_WIKI)])
     result = _shape(stub)
-    assert result is parsed
-    assert len(stub.prompts) == 2
-
-
-def test_zero_findings_with_a_wiki_never_retries():
-    """Rule 7b's keying guard: the classification keys on the wiki field
-    alone — a zero-findings report with a good wiki is a legal outcome,
-    served in one shape request, no retry."""
-    good = _report("full wiki")
-    stub = _StubShapeModel([good])
-    result = _shape(stub)
-    assert result is good
-    assert len(stub.prompts) == 1
-
-
-def test_parse_failure_keeps_the_generic_retry_message():
-    """Rule 7 (unchanged by #51): an exception or None result keeps the
-    generic corrective message and the one-retry bound."""
-    stub = _StubShapeModel([RuntimeError("endpoint hung"), _report("full wiki")])
-    result = _shape(stub)
-    assert result.updated_wiki == "full wiki"
-    assert len(stub.prompts) == 2
+    assert result.updated_wiki == GOOD_WIKI
+    assert len(stub.prompts) == 3
     assert "not a valid PatrolReport" in stub.prompts[1][-1]["content"]
+
+
+def test_empty_chunk_is_retried_with_named_corrective():
+    """Rule 7b via rule 7j (#137): an empty-content chunk is a failed
+    attempt — one retry whose corrective message names the empty chunk;
+    a good retry recovers. The corrective is distinct from rule 7's
+    generic one."""
+    stub = _StubShapeModel([_head(), _chunk(""), _chunk(GOOD_WIKI)])
+    result = _shape(stub)
+    assert result.updated_wiki == GOOD_WIKI
+    assert len(stub.prompts) == 3
+    corrective = stub.prompts[2][-1]["content"]
+    assert "not a valid PatrolReport" not in corrective  # distinct from rule 7's
+    assert "Your wiki chunk parsed, but its content was empty. Return the " \
+           "full markdown for the designated sections of updated_wiki " \
+           "now." in " ".join(corrective.split())
+
+
+def test_double_empty_chunk_returns_findings_with_empty_wiki():
+    """Rule 7b via rule 7j (#137): a still-empty chunk retry is not
+    discarded wholesale — the head's findings and notifications return
+    with an empty `updated_wiki`, so the caller warns, keeps the old
+    wiki, and runs the wiki-repair net. A half-assembled wiki is never
+    written."""
+    stub = _StubShapeModel([_head([_finding()], ["[W-1] notify"]),
+                            _chunk(""), _chunk("")])
+    result = _shape(stub)
+    assert result is not None
+    assert result.updated_wiki == ""
+    assert len(result.findings) == 1
+    assert result.notifications == ["[W-1] notify"]
+    assert len(stub.prompts) == 3
+
+
+def test_empty_chunk_then_exception_returns_the_findings():
+    """Rule 7b's composition rule, chunked (#137): an empty-chunk attempt
+    followed by an exception still delivers the head's findings — the
+    chunk sequence ends either way, and the wiki stays empty (the
+    rule-7b family), never half-assembled."""
+    stub = _StubShapeModel([_head([_finding()]), _chunk(""),
+                            RuntimeError("endpoint hung")])
+    result = _shape(stub)
+    assert result is not None
+    assert result.updated_wiki == ""
+    assert len(result.findings) == 1
+    assert len(stub.prompts) == 3
 
 
 # --------------------------------------- empty-result reasons (#63, rule 7c)
@@ -237,12 +260,13 @@ def test_classify_empty_result_matrix():
     assert classify(AIMessage(content="")) == "empty result (no tool call)"
 
 
-def test_shape_pass_classifies_the_empty_result_reason(capsys):
-    """Rule 7c: a None parse invoked with include_raw=True — the
-    attempt-failure log line names the cause, on every attempt, and the
-    pass still returns None only when nothing parsed. Rule 7f's #88
-    amendment: the line also carries the raw response's token counts; #97
-    adds the completion bound the attempt ran under."""
+def test_head_classifies_the_empty_result_reason(capsys):
+    """Rule 7c, chunked (#137): a None parse invoked with include_raw=True —
+    the head call's attempt-failure log line names the cause, on every
+    attempt, and the pass still returns None only when nothing parsed.
+    Rule 7f's #88 amendment: the line also carries the raw response's token
+    counts; #97 adds the completion bound; #137 labels the call
+    `report head`."""
     stub = _StubShapeModel([_envelope(_raw("length", 28_000)),
                             _envelope(_raw("stop", 100))])
     result = _shape(stub)
@@ -252,16 +276,18 @@ def test_shape_pass_classifies_the_empty_result_reason(capsys):
     err = capsys.readouterr().err
     # #66 (rule 7f) flipped the pin to the elapsed suffix; #88 adds the
     # attempt's input/output token counts from the raw response; #97 adds the
-    # bound the attempt ran under (28000 since #101)
-    assert re.search(r"attempt 1 failed \(empty result \(truncated at max_tokens\)"
+    # bound the attempt ran under (28000 since #101); #137 adds the call label
+    assert re.search(r"reporting pass report head attempt 1 failed "
+                     r"\(empty result \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 28000 tokens, "
                      r"bound 28000 tokens\)", err)
-    assert re.search(r"attempt 2 failed \(empty result \(no tool call\)"
+    assert re.search(r"reporting pass report head attempt 2 failed "
+                     r"\(empty result \(no tool call\)"
                      r", took \d+ s, in 43500 out 100 tokens, "
                      r"bound 28000 tokens\)", err)
 
 
-def test_shape_pass_parsing_error_keeps_its_message(capsys):
+def test_parsing_error_keeps_its_message(capsys):
     """Rule 7c: a parsing error reported in the envelope (rather than
     raised) is treated as the exception it replaces — its message is the
     reason, not a classified guess. The envelope still carries the raw
@@ -270,11 +296,12 @@ def test_shape_pass_parsing_error_keeps_its_message(capsys):
     stub = _StubShapeModel([
         _envelope(_raw("stop", 100), parsing_error=ValueError("bad tool args"),
                   ),
-        _report("full wiki")])
+        _head(), _chunk(GOOD_WIKI)])
     result = _shape(stub)
-    assert result.updated_wiki == "full wiki"
+    assert result.updated_wiki == GOOD_WIKI
     err = capsys.readouterr().err
-    assert re.search(r"attempt 1 failed \(bad tool args, took \d+ s, "
+    assert re.search(r"report head attempt 1 failed \(bad tool args, "
+                     r"took \d+ s, "
                      r"in 43500 out 100 tokens, bound 28000 tokens\)", err)
 
 
@@ -290,20 +317,22 @@ NO_PATROL_HISTORY_MERGE_CLAUSE = (
 
 
 def test_wiki_repair_mode_carries_old_wiki_and_findings():
-    """Rule 7d (#60): the wiki-repair prompt states the reporting pass
-    could not emit the wiki, carries the old wiki verbatim and the
-    observed findings/notifications, and asks for a minimal merge.
-    Rule 7d's #85 amendment: the minimal merge drops patrol-history prose
-    rather than preserving it — wiki-memory.md rule 29b wins over
-    "everything else preserved"."""
-    stub = _StubShapeModel([_report("merged wiki")])
+    """Rule 7d (#60, chunked by #137): the wiki-repair chunk prompt states
+    the reporting pass could not emit the wiki, carries the old wiki's
+    designated sections and the observed findings/notifications, and asks
+    for a minimal merge. Rule 7d's #85 amendment: the minimal merge drops
+    patrol-history prose rather than preserving it — wiki-memory.md rule
+    29b wins over "everything else preserved"."""
+    stub = _StubShapeModel([_chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False,
-        wiki_repair=("OLD WIKI BODY", ["finding one"], ["notify one"])))
-    assert result.updated_wiki == "merged wiki"
+        wiki_repair=(GOOD_WIKI, ["finding one"], ["notify one"])))
+    assert result.updated_wiki == GOOD_WIKI
     assert len(stub.prompts) == 1
     prompt = stub.prompts[0][-1]["content"]
-    assert "OLD WIKI BODY" in prompt, "the old wiki must ride verbatim (rule 7d)"
+    assert "## Topology" in prompt, (
+        "the wiki-repair chunk prompt carries the old wiki's designated"
+        " sections (rule 7d's #137 amendment)")
     assert "finding one" in prompt, "the observed findings must ride (rule 7d)"
     assert "notify one" in prompt, "the observed notifications must ride (rule 7d)"
     assert "minimal" in prompt.lower(), "the ask must be a minimal rewrite (rule 7d)"
@@ -322,17 +351,16 @@ def test_wiki_repair_mode_carries_old_wiki_and_findings():
     assert "copy unchanged sections verbatim." not in flat
 
 
-def test_wiki_repair_mode_empty_wiki_is_retried():
-    """Rule 7d: the mode shares the empty-wiki classification — one named
+def test_wiki_repair_mode_empty_chunk_is_retried():
+    """Rule 7d: the mode shares the empty-chunk classification — one named
     corrective retry before the caller's fallback applies."""
-    stub = _StubShapeModel([_report(""), _report("merged wiki")])
+    stub = _StubShapeModel([_chunk(""), _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False,
-        wiki_repair=("OLD WIKI BODY", [], [])))
-    assert result.updated_wiki == "merged wiki"
+        wiki_repair=(GOOD_WIKI, [], [])))
+    assert result.updated_wiki == GOOD_WIKI
     assert len(stub.prompts) == 2
     corrective = stub.prompts[1][-1]["content"]
-    assert "updated_wiki" in corrective
     assert "empty" in corrective.lower()
 
 
@@ -407,106 +435,120 @@ def test_empty_wiki_reason_agrees_with_the_empty_result_reason():
             "rule 7c and rule 7h must read one definition of truncation")
 
 
-def test_truncated_empty_wiki_attempt_line_names_the_truncation(capsys):
-    """Rule 7h: a parsed report with an empty updated_wiki whose attempt
-    reached the completion bound logs `empty wiki (truncated at max_tokens)`
-    — the reason is self-diagnosing from pod logs, with rule 7f's elapsed,
-    token, and bound fields unchanged."""
-    stub = _StubShapeModel([_envelope(_raw("stop", 28_000), parsed=_report("")),
-                            _report("full wiki")])
+def test_truncated_empty_chunk_attempt_line_names_the_truncation(capsys):
+    """Rule 7h via rule 7j (#137): a parsed chunk with empty content whose
+    attempt reached the completion bound logs `empty wiki (truncated at
+    max_tokens)` — the reason is self-diagnosing from pod logs, with rule
+    7f's elapsed, token, and bound fields unchanged."""
+    stub = _StubShapeModel([_head(),
+                            _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+                            _chunk(GOOD_WIKI)])
     result = _shape(stub)
-    assert result.updated_wiki == "full wiki"
-    assert len(stub.prompts) == 2             # rule 7b's one-retry bound
+    assert result.updated_wiki == GOOD_WIKI
+    assert len(stub.prompts) == 3             # rule 7b's one-retry bound
     err = capsys.readouterr().err
-    assert re.search(r"attempt 1 failed \(empty wiki \(truncated at max_tokens\)"
+    assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
+                     r"\(empty wiki \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 28000 tokens, "
                      r"bound 28000 tokens\)", err)
-    # the retry corrective is rule 7b's, not rule 7g's ceiling rebuild
-    corrective = stub.prompts[1][-1]["content"]
+    # the retry corrective is rule 7j's, not rule 7g's ceiling rebuild
+    corrective = stub.prompts[2][-1]["content"]
     assert "gateway" not in corrective.lower()
-    assert NO_HISTORY_COPY_CLAUSE in " ".join(corrective.split())
 
 
-def test_under_bound_empty_wiki_line_stays_unqualified(capsys):
-    """Rule 7h: an empty wiki whose attempt finished under the bound keeps
+def test_under_bound_empty_chunk_line_stays_unqualified(capsys):
+    """Rule 7h: an empty chunk whose attempt finished under the bound keeps
     rule 7b's plain `empty wiki` reason — the qualifier is a signal, not
     decoration."""
-    stub = _StubShapeModel([_envelope(_raw("stop", 9_000), parsed=_report("")),
-                            _report("full wiki")])
+    stub = _StubShapeModel([_head(),
+                            _envelope(_raw("stop", 9_000), parsed=_chunk("")),
+                            _chunk(GOOD_WIKI)])
     result = _shape(stub)
-    assert result.updated_wiki == "full wiki"
+    assert result.updated_wiki == GOOD_WIKI
     err = capsys.readouterr().err
-    assert re.search(r"attempt 1 failed \(empty wiki, took \d+ s, "
+    assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
+                     r"\(empty wiki, took \d+ s, "
                      r"in 43500 out 9000 tokens, bound 28000 tokens\)", err)
 
 
-def test_truncated_empty_wiki_keeps_the_retry_and_returns_the_report(capsys):
-    """Rule 7h: the qualifier is observability only. A twice-truncated
-    empty wiki still returns the last result that parsed (so rule 33's
-    total-failure leg cannot fire on this reason), still retries once,
-    still appends rule 7b's corrective to the attempt-1 list (append-only,
-    rule 7g keys on gateway failures alone), and qualifies both attempt
-    lines — the second through finish_reason 'length' rather than the
-    count."""
-    first, second = _report(""), _report("")
-    stub = _StubShapeModel([_envelope(_raw("stop", 28_000), parsed=first),
-                            _envelope(_raw("length", 12_000), parsed=second)])
+def test_truncated_empty_chunk_keeps_the_retry_and_returns_findings(capsys):
+    """Rule 7h's composition leg, chunked (#137): a twice-truncated empty
+    chunk still retries once, still appends rule 7j's corrective to the
+    attempt-1 list (append-only, rule 7g keys on gateway failures alone),
+    qualifies both attempt lines — the second through finish_reason
+    'length' rather than the count — and ends the sequence in the rule-7b
+    family: the head's findings return with an empty wiki, so rule 33's
+    total-failure leg cannot fire on this reason."""
+    stub = _StubShapeModel([
+        _head([_finding()]),
+        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _envelope(_raw("length", 12_000), parsed=_chunk(""))])
     result = _shape(stub)
-    assert result is second, "a parsed wiki-less report is never discarded"
-    assert len(stub.prompts) == 2
-    assert stub.prompts[1][0] == {"role": "user", "content": "patrol transcript"}
-    assert NO_HISTORY_COPY_CLAUSE in " ".join(stub.prompts[1][1]["content"].split())
+    assert result is not None, "findings are never discarded"
+    assert result.updated_wiki == ""
+    assert len(result.findings) == 1
+    assert len(stub.prompts) == 3
+    assert stub.prompts[2][0] == {"role": "user", "content": "patrol transcript"}
     err = capsys.readouterr().err
-    assert re.search(r"attempt 1 failed \(empty wiki \(truncated at max_tokens\)"
+    assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
+                     r"\(empty wiki \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 28000 tokens, "
                      r"bound 28000 tokens\)", err)
-    assert re.search(r"attempt 2 failed \(empty wiki \(truncated at max_tokens\)"
+    assert re.search(r"reporting pass wiki chunk 1 attempt 2 failed "
+                     r"\(empty wiki \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 12000 tokens, "
                      r"bound 28000 tokens\)", err)
 
 
-def test_validation_repair_mode_qualifies_a_truncated_empty_wiki(capsys):
+def test_validation_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     """Rule 7h: the reason is built once for every mode of the pass — the
-    rule-7a validation repair qualifies a truncated empty wiki under the
+    rule-7a validation repair qualifies a truncated empty chunk under the
     same rule 7b empty-wiki classification."""
-    stub = _StubShapeModel([_envelope(_raw("stop", 28_000), parsed=_report("")),
-                            _report("fixed wiki")])
+    stub = _StubShapeModel([
+        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _chunk("fixed wiki")])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}],
-        budget_cut=False, repair=("rejected wiki", ["error one"])))
-    assert result.updated_wiki == "fixed wiki"
+        budget_cut=False, repair=(GOOD_WIKI, ["error one"])))
+    assert result.updated_wiki == GOOD_WIKI
     err = capsys.readouterr().err
     assert "empty wiki (truncated at max_tokens)" in err
 
 
-def test_wiki_repair_mode_qualifies_a_truncated_empty_wiki(capsys):
+def test_wiki_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     """Rule 7h: the rule-7d wiki-repair mode qualifies it too — same
     construction site, no per-mode wording."""
-    stub = _StubShapeModel([_envelope(_raw("stop", 28_000), parsed=_report("")),
-                            _report("merged wiki")])
+    stub = _StubShapeModel([
+        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _chunk("merged wiki")])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False,
-        wiki_repair=("OLD WIKI BODY", [], [])))
-    assert result.updated_wiki == "merged wiki"
+        wiki_repair=(GOOD_WIKI, [], [])))
+    assert result.updated_wiki == GOOD_WIKI
     err = capsys.readouterr().err
     assert "empty wiki (truncated at max_tokens)" in err
 
 
-def test_truncated_empty_wiki_then_exception_qualifies_and_returns(capsys):
+def test_truncated_empty_chunk_then_exception_qualifies_and_returns(capsys):
     """Rule 7h's composition leg (rule 7b unchanged): a bound-truncated
-    empty-wiki attempt followed by an exception still qualifies its own
-    line, still returns the parsed report — findings deliver — and the
-    exception's reason keeps rule 7f's untouched shape, `?` token counts
-    included."""
-    parsed = _report("")
-    stub = _StubShapeModel([_envelope(_raw("stop", 28_000), parsed=parsed),
-                            RuntimeError("endpoint hung")])
+    empty-chunk attempt followed by an exception still qualifies its own
+    line, still returns the head's findings — the wiki stays empty — and
+    the exception's reason keeps rule 7f's untouched shape, `?` token
+    counts included."""
+    stub = _StubShapeModel([
+        _head([_finding()]),
+        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        RuntimeError("endpoint hung")])
     result = _shape(stub)
-    assert result is parsed
-    assert len(stub.prompts) == 2
+    assert result is not None
+    assert result.updated_wiki == ""
+    assert len(result.findings) == 1
+    assert len(stub.prompts) == 3
     err = capsys.readouterr().err
-    assert re.search(r"attempt 1 failed \(empty wiki \(truncated at max_tokens\)"
+    assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
+                     r"\(empty wiki \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 28000 tokens, "
                      r"bound 28000 tokens\)", err)
-    assert re.search(r"attempt 2 failed \(endpoint hung, took \d+ s, "
+    assert re.search(r"reporting pass wiki chunk 1 attempt 2 failed "
+                     r"\(endpoint hung, took \d+ s, "
                      r"in \? out \? tokens, bound 28000 tokens\)", err)
