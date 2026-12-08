@@ -316,7 +316,10 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
   (`reporting-notifications.md` rule 8b) [DONE: #63 — was a flat
   `max_tokens` 16000 on the whole client; DONE: #88 lowers the
   reporting bound 64000 → 32000; DONE: #97 lowers it 32000 → 24000;
-  DONE: #101 retunes it 24000 → 28000], request
+  DONE: #101 retunes it 24000 → 28000], the report pass's per-patrol
+  completion budget `REPORT_PATROL_TOKENS` 60000 with chunk bounds
+  `REPORT_CHUNK_CHARS` 10000 and `REPORT_WIKI_CHUNKS` 3
+  (`reporting-notifications.md` rule 8c) [PLANNED: #137], request
   bounds — `REQUEST_TIMEOUT` 300 s per exploration turn, `REPORT_TIMEOUT` 900 s
   per structured reporting/repair call (`reporting-notifications.md` rule 8a)
   [DONE: #49 — was a flat 300 s on the whole client]
@@ -335,6 +338,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
+| #137 | The engine-constants line above gains the report pass's per-patrol completion budget `REPORT_PATROL_TOKENS` **60000** and the chunk bounds `REPORT_CHUNK_CHARS` **10000** / `REPORT_WIKI_CHUNKS` **3** (`reporting-notifications.md` rule 8c, ADR 0045). The behavior is `reporting-notifications.md` rules 6a/7j |
 | ~~#138~~ | ~~Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000~~ |
 | ~~#41~~ | ~~The user prompt carries the runbook note when an index is configured (rule 11; `runbooks.md`), and the agent state holds the index as an in-memory file the model reads with `read_file`. No new tool, no tool-surface change~~ |
 | ~~#101~~ | ~~The engine-constants line above carries `REPORT_MAX_TOKENS` **28000**~~ |

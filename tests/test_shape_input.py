@@ -153,8 +153,29 @@ class _StubShapeModel:
         return _Structured()
 
 
-def _report(wiki):
-    return patrol.PatrolReport(findings=[], notifications=[], updated_wiki=wiki)
+def _head(findings=(), notifications=()):
+    return patrol.ReportHead(findings=list(findings),
+                             notifications=list(notifications))
+
+
+def _chunk(content):
+    return patrol.WikiChunk(content=content)
+
+
+SECTIONS = ["Topology", "Baselines", "Watch-list", "Open questions",
+            "Anomaly log"]
+
+
+def _gate_valid_wiki():
+    """A small gate-valid wiki — one chunk on the section plan (#137)."""
+    parts = ["---\nwiki_version: 1\ncluster_id: c\npatrol_count: 1\n"
+             "last_patrol: null\n---\n\n# Cluster Wiki\n"]
+    for name in SECTIONS:
+        parts.append(f"\n## {name}\nfiller\n")
+    return "".join(parts)
+
+
+GOOD_WIKI = _gate_valid_wiki()
 
 
 def _conversation():
@@ -173,17 +194,17 @@ CEILING_CORRECTIVE = (
 
 
 def test_shape_pass_prompt_is_compacted():
-    """Rule 7e: the reporting pass's prompt carries the compacted
+    """Rule 7e: every call of the pass carries the compacted
     conversation — the tool body truncated with its marker, the final
     summary verbatim — and the corrective retry message is appended after
     compaction, untruncated. Rule 7g: a NON-gateway failure keeps exactly
     this append-only retry (the same 500-char base, the generic corrective),
     so the attempt-1 message list is extended, never rebuilt."""
-    stub = _StubShapeModel([RuntimeError("nope"), _report("full wiki")])
+    stub = _StubShapeModel([RuntimeError("nope"), _head(), _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, _conversation(), budget_cut=False))
-    assert result.updated_wiki == "full wiki"
-    assert len(stub.prompts) == 2
+    assert result.updated_wiki == GOOD_WIKI
+    assert len(stub.prompts) == 3              # head retry + the chunk
     prompt = stub.prompts[0]
     tool_body = prompt[1].content
     assert tool_body.startswith("x" * 500)
@@ -196,23 +217,28 @@ def test_shape_pass_prompt_is_compacted():
     # the ceiling-aware leg is NOT taken: the rebuild and the pinned ceiling
     # corrective belong to gateway failures alone (rule 7g)
     assert CEILING_CORRECTIVE not in stub.prompts[1][-1]["content"]
+    # the chunk call carries the same compacted base (rule 7e, uniform)
+    assert stub.prompts[2][1].content == tool_body
 
 
 def test_gateway_failure_retry_rebuilds_at_the_same_cap_and_asks_for_brevity():
-    """Rule 7g (#88, flipped by #97): a gateway-failure retry discards the
-    attempt-1 message list and rebuilds its base from the raw conversation —
-    but at the SAME `SHAPE_TOOL_KEEP` cap as attempt 1, because #97 made that
-    cheap shape the default and retired the smaller retry cap. It still
-    appends one user message: the mode prefix, the pinned ceiling corrective,
-    `REPORT_CONTRACT`, then the rule-29a size note last."""
+    """Rule 7g (#88, flipped by #97, per-call since #137): a gateway-failure
+    retry discards the attempt-1 message list and rebuilds its base from the
+    raw conversation — but at the SAME `SHAPE_TOOL_KEEP` cap as attempt 1,
+    because #97 made that cheap shape the default and retired the smaller
+    retry cap. It still appends one user message: the mode prefix, the
+    pinned ceiling corrective, then `REPORT_CONTRACT`. Since #137 the
+    rule-29a size note rides the wiki-chunk calls only (rule 6a) — the
+    head's ceiling retry carries no note, and the chunk prompt ends with
+    it."""
     wiki = "w" * 5000
     stub = _StubShapeModel([RuntimeError("Error code: 504 - upstream timed out"),
-                            _report("full wiki")])
+                            _head(), _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, _conversation(), budget_cut=False, current_wiki=wiki))
-    assert result.updated_wiki == "full wiki"
-    assert len(stub.prompts) == 2
-    first, retry = stub.prompts
+    assert result.updated_wiki == GOOD_WIKI
+    assert len(stub.prompts) == 3
+    first, retry, chunk = stub.prompts
     assert _marker(500, 4000) in first[1].content    # attempt 1: the only cap
     # attempt 2: the base was rebuilt — nothing of the attempt-1 message list
     # (its appended user message included) survives — at the same cap
@@ -229,64 +255,70 @@ def test_gateway_failure_retry_rebuilds_at_the_same_cap_and_asks_for_brevity():
     # pre-#97 text asked for "the shortest valid updated_wiki", which
     # contradicts rule 5's completeness clause
     assert "shortest valid updated_wiki" not in prompt
-    # the order the rule pins: prefix, corrective, contract, note last
+    # the order the rule pins: prefix, corrective, contract
     assert prompt.index("You are the REPORTING PASS") < prompt.index(CEILING_CORRECTIVE)
     assert prompt.index(CEILING_CORRECTIVE) < prompt.index(patrol.REPORT_CONTRACT)
+    # rule 6a (#137): the note rides the chunk call, not the head
+    assert "Current wiki size:" not in prompt
+    chunk_prompt = chunk[-1]["content"]
     note = patrol.wiki_size_note(wiki)
     assert note
-    assert prompt.endswith("\n\n" + note)
-    assert prompt.count("Current wiki size:") == 1
+    assert chunk_prompt.endswith("\n\n" + note)
+    assert chunk_prompt.count("Current wiki size:") == 1
 
 
 def test_gateway_failure_retry_applies_in_repair_and_wiki_repair_modes():
-    """Rule 7g: every shape-pass invocation's internal retry is
-    ceiling-aware — the validation-repair and wiki-repair invocations rebuild
-    their base too, and the wiki-repair mode still appends no size note
-    (rule 29a)."""
+    """Rule 7g: every call's internal retry is ceiling-aware — the
+    validation-repair and wiki-repair chunk calls rebuild their base too,
+    and neither mode appends a size note (rule 29a; the wiki-repair mode
+    never did, and the repair chunks measure their own wiki in play)."""
     gateway = RuntimeError("Error code: 504 - upstream timed out")
-    stub = _StubShapeModel([gateway, _report("fixed wiki")])
+    stub = _StubShapeModel([gateway, _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
-        stub, _conversation(), budget_cut=False, repair=("rejected", ["error one"])))
-    assert result.updated_wiki == "fixed wiki"
+        stub, _conversation(), budget_cut=False,
+        repair=(GOOD_WIKI, ["error one"])))
+    assert result.updated_wiki == GOOD_WIKI
     retry = stub.prompts[1]
     assert _marker(500, 4000) in retry[1].content
     assert CEILING_CORRECTIVE in retry[-1]["content"]
     assert patrol.REPORT_CONTRACT in retry[-1]["content"]
     # every mode's retry re-states the contract, so it carries the #97 ask too
     assert CONCISION_ASK in retry[-1]["content"]
-    # the mode's own framing is re-stated too — the rejected wiki rides verbatim
-    assert "rejected" in retry[-1]["content"]
+    # the mode's own framing is re-stated too — the rejected wiki's
+    # designated sections ride
+    assert "## Topology" in retry[-1]["content"]
 
-    stub = _StubShapeModel([gateway, _report("merged wiki")])
+    stub = _StubShapeModel([gateway, _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
-        stub, _conversation(), budget_cut=False, wiki_repair=("OLD WIKI", [], [])))
-    assert result.updated_wiki == "merged wiki"
+        stub, _conversation(), budget_cut=False,
+        wiki_repair=(GOOD_WIKI, [], [])))
+    assert result.updated_wiki == GOOD_WIKI
     retry = stub.prompts[1]
     assert _marker(500, 4000) in retry[1].content
     assert CEILING_CORRECTIVE in retry[-1]["content"]
     assert CONCISION_ASK in retry[-1]["content"]
-    assert "OLD WIKI" in retry[-1]["content"]     # the wiki-repair ask survives
+    assert "## Topology" in retry[-1]["content"]  # the wiki-repair ask survives
     assert "Current wiki size:" not in retry[-1]["content"]
 
 
 def test_repair_and_wiki_repair_modes_are_compacted_too():
-    """Rule 7e: compaction is uniform — every shape-pass mode (the rule-7a
-    repair pass and the rule-7d wiki-repair pass) receives the same
-    compacted conversation."""
-    big = "x" * 4000
+    """Rule 7e: compaction is uniform — every call of every mode (the
+    rule-7a repair pass and the rule-7d wiki-repair pass) receives the
+    same compacted conversation."""
     conversation = _conversation()
-    stub = _StubShapeModel([_report("fixed wiki")])
+    stub = _StubShapeModel([_chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
-        stub, conversation, budget_cut=False, repair=("rejected", ["error one"])))
-    assert result.updated_wiki == "fixed wiki"
+        stub, conversation, budget_cut=False,
+        repair=(GOOD_WIKI, ["error one"])))
+    assert result.updated_wiki == GOOD_WIKI
     assert _marker(500, 4000) in stub.prompts[0][1].content
     assert "x" * 600 not in stub.prompts[0][1].content
 
-    stub = _StubShapeModel([_report("merged wiki")])
+    stub = _StubShapeModel([_chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, conversation, budget_cut=False,
-        wiki_repair=("OLD WIKI", [], [])))
-    assert result.updated_wiki == "merged wiki"
+        wiki_repair=(GOOD_WIKI, [], [])))
+    assert result.updated_wiki == GOOD_WIKI
     assert _marker(500, 4000) in stub.prompts[0][1].content
 
 
@@ -357,15 +389,15 @@ def test_every_attempt_of_every_mode_carries_the_concision_ask():
     """Rule 5 (#97): the ask reaches the model on the first attempt of the
     report, validation-repair, and wiki-repair modes, and again on the
     gateway-failure retry (contract re-stated after the corrective)."""
-    for kwargs in ({}, {"repair": ("rejected", ["error one"])},
-                   {"wiki_repair": ("OLD WIKI", [], [])}):
-        stub = _StubShapeModel([_report("full wiki")])
+    for kwargs in ({}, {"repair": (GOOD_WIKI, ["error one"])},
+                   {"wiki_repair": (GOOD_WIKI, [], [])}):
+        stub = _StubShapeModel([_head(), _chunk(GOOD_WIKI)])
         asyncio.run(patrol.shape_report(
             stub, _conversation(), budget_cut=False, **kwargs))
         assert CONCISION_ASK in stub.prompts[0][-1]["content"], kwargs
 
     stub = _StubShapeModel([RuntimeError("Error code: 504 - upstream timed out"),
-                            _report("full wiki")])
+                            _head(), _chunk(GOOD_WIKI)])
     asyncio.run(patrol.shape_report(stub, _conversation(), budget_cut=False))
     retry_prompt = stub.prompts[1][-1]["content"]
     assert CONCISION_ASK in retry_prompt

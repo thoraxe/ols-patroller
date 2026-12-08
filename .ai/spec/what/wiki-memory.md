@@ -608,6 +608,11 @@ attempt, and then the old wiki wins. Persistence problems degrade, never block.
     beyond the shape pass, which keeps its own schema-retry). A repaired report
     whose wiki validates replaces the first report wholesale (findings,
     notifications, wiki).
+    [PLANNED: #137 — the repair pass is chunked over the rejected wiki's
+    sections (`reporting-notifications.md` rules 6a/7a): the `WikiChunk`
+    binding per call, the same reporting bounds, per-call retries under
+    rule 7j. The repaired wiki replaces the first report's wiki; the first
+    report's findings and notifications still deliver.]
 19. **Never block on the wiki.** A rejected wiki never fails the patrol: the
     old wiki stands, the patrol's findings and notifications still deliver, and
     the next patrol re-reads the old wiki and tries again. Mirrors rule 4
@@ -1103,6 +1108,10 @@ load-bearing constraint of #5).
     re-stated after the corrective, so the note follows the contract
     there — still the last text of the prompt, still exactly once.) It is carried in every report-pass invocation — the
     report pass and the rule-18 validation-repair pass:
+    [PLANNED: #137 — the note rides the wiki-chunk calls only
+    (`reporting-notifications.md` rule 6a): the head call carries no note,
+    and every wiki-chunk call's final user message ends with it — the
+    retry correctives of a chunk call included, exactly once per prompt.]
     - the **report pass** reports the old on-disk wiki's size — the seed
       on a file-absent deployment (rule 14), i.e. the content rule 3
       injects into exploration and the next patrol would read;
@@ -1297,6 +1306,11 @@ write.
     Everything else about the merge is unchanged — the ask is still
     minimal, and a merge that preserved a per-patrol HEADLINE log would
     re-teach the model exactly the prose rule 29b forbids.]
+    [PLANNED: #137 — the pass is chunked over the old wiki's sections
+    (`reporting-notifications.md` rules 6a/7d): the `WikiChunk` binding per
+    call, the same reporting bounds, per-call retries under rule 7j, each
+    chunk prompt carrying the old wiki's designated sections plus the
+    observed findings and notifications. One invocation per patrol still.]
     The wiki-repair call never saw the cluster: its findings and notifications are
     **never delivered** — the patrol delivers the observed report's
     findings and notifications, exactly as rule 16's keep-old-wiki leg
@@ -1355,7 +1369,8 @@ write.
     wiki-repair pass and the fallback cost at most one model call beyond the
     reporting pass. Then they cost one deterministic, model-free write. That
     one call is the wiki-repair invocation, which keeps the shape pass's own
-    internal retry (rules 7/7b). The wiki-repair pass logs its
+    internal retry (rules 7/7b — per call since #137, rule 7j). The
+    wiki-repair pass logs its
     engagement to stderr alongside the attempt-failure lines; the
     fallback logs one console line (stdout, alongside rule 4d's
     wiki-commit line) naming the outcome — e.g. `[patrol] wiki: minimal
@@ -1491,6 +1506,7 @@ write.
 
 | Ticket | Summary |
 |---|---|
+| #137 | Chunked reporting pass (`reporting-notifications.md` rules 6a/7j/8c, ADR 0045): the repair passes here are chunked over their wiki in play (rules 18/30 amendments) and the size note rides the wiki-chunk calls only (rule 29a's amendment). The wiki half of the issue's interim mitigation — a wiki pruned under `WIKI_CHAR_BUDGET` — is rules 28–29 as they stand, unchanged |
 | ~~#41~~ | ~~Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md`~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
 | ~~#119~~ | ~~Pre-report failure notification (rule 33's amendment, ADR 0040): a patrol that raises before it delivers a report sends one FAILURE message and writes nothing. No schema change: `wiki_version` stays 1. Impl commit also syncs `AGENTS.md`'s test list~~ |
