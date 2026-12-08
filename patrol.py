@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ipaddress
+import json
 import os
 import re
 import shlex
@@ -56,7 +57,7 @@ from urllib.parse import urlsplit
 
 import apprise
 import yaml
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.errors import GraphRecursionError
@@ -69,6 +70,7 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.middleware.filesystem import FilesystemMiddleware
+from langchain.agents.middleware import AgentMiddleware
 
 # ------------------------------------------------------------- notify helpers
 
@@ -108,6 +110,20 @@ TOKEN_BUDGET = int(os.environ.get("PATROL_TOKEN_BUDGET", "500000"))  # input tok
 # knob (the ADR 0015 convention).
 SOFT_TARGET_TURNS = 20
 TOOL_TIMEOUT = int(os.environ.get("PATROL_TOOL_TIMEOUT", "60"))
+# Conversation-growth bounds (patrol-engine.md rule 8c, #138; ADR 0044): the
+# process-owned compaction of the model-facing exploration request. Above the
+# trigger (approximate tokens: the stored messages' character lengths summed
+# and divided by 4, tool-call arguments and the system prompt excluded), the
+# newest `COMPACT_KEEP_RESULTS` tool result stays whole, up to
+# `COMPACT_MAX_RESULTS` carry a `COMPACT_RESULT_CHARS` head+tail excerpt plus
+# a marker, and older ones become a one-line note naming the command. The
+# stored conversation is never changed — the reporting pass still sees every
+# observation. Hard-coded, read at call time, not env-configurable (ADR 0027):
+# retuning them is a spec change, not a config knob.
+COMPACT_TRIGGER_TOKENS = 16_000
+COMPACT_KEEP_RESULTS = 1
+COMPACT_RESULT_CHARS = 1_000
+COMPACT_MAX_RESULTS = 10
 # Per-call-shape request bounds (reporting-notifications.md rule 8a, #49; ADR
 # 0018). Hard-coded, not env-configurable: exploration turns are small and
 # fast, so a hung endpoint fails snappily at 300 s — while the single
@@ -718,6 +734,11 @@ Your patrol, in order:
    drilldowns (`get node worker-1 -o yaml`) — never dump whole lists (they cost roughly 5-10x
    the table tokens for the same objects). For list-shaped needs use `--field-selector`,
    `-o jsonpath` or custom-columns, and `--no-headers` for name-only lists.
+   Logs are the most expensive read: a log pull stays in the conversation
+   and costs every later turn. Window logs hard — start with a narrow
+   `--since-time` (RFC3339) or `--tail=N`, and never pull a whole history.
+   Never pull the same window twice: a second pull is a different window or
+   a different pod. Stop widening once the pattern is established.
 2. Compare what you see against the WIKI. Note drift, new/removed components, anomalies.
    Watch-list entries carry a `recheck:` command — the read-only invocation that
    re-verifies the entry. Run an entry's recheck FIRST when re-checking it, and
@@ -847,6 +868,27 @@ FIXTURES: list[tuple[str, str]] = [
         "NAMESPACE     LAST SEEN   TYPE      REASON         OBJECT             MESSAGE\n"
         "demo-app      2m          Warning   BackOff        pod/demo-6b5c-xyz  Back-off restarting failed container\n"
         "default       5m          Warning   NodeNotReady   node/worker-1      Node worker-1 status is now: NotReady\n"
+    )),
+    # Rule 3g windowed log pull (#138): keyed on `--since-time` and `--tail=`
+    # — the two narrowing forms the prompt teaches — and both keys return the
+    # same recent lines of the crash-looping demo pod. A flat log pull (no
+    # window) is deliberately unserved, like the unfiltered event firehose:
+    # the taught form is the windowed pull, so a flat pull gets rule 14's
+    # no-fixture message. The last line is the refused database connection
+    # that drives the restart loop.
+    ("--since-time", (
+        "2026-10-16T18:04:01.221Z INFO demo-app v1.4.2 starting (PID 1)\n"
+        "2026-10-16T18:04:01.402Z INFO connecting to postgresql at 10.131.0.7:5432\n"
+        "2026-10-16T18:04:02.118Z WARNING connection attempt failed; retrying in 1s\n"
+        "2026-10-16T18:04:03.119Z WARNING connection attempt failed; retrying in 2s\n"
+        "ERROR: dial tcp 10.131.0.7:5432: connect: connection refused\n"
+    )),
+    ("--tail=", (
+        "2026-10-16T18:04:01.221Z INFO demo-app v1.4.2 starting (PID 1)\n"
+        "2026-10-16T18:04:01.402Z INFO connecting to postgresql at 10.131.0.7:5432\n"
+        "2026-10-16T18:04:02.118Z WARNING connection attempt failed; retrying in 1s\n"
+        "2026-10-16T18:04:03.119Z WARNING connection attempt failed; retrying in 2s\n"
+        "ERROR: dial tcp 10.131.0.7:5432: connect: connection refused\n"
     )),
     ("get agenticruns", "No resources found.  (agentic.openshift.io CRD may not be installed)"),
 ]
@@ -1529,6 +1571,171 @@ def compact_messages(messages: list, *, keep_chars: int = SHAPE_TOOL_KEEP) -> li
             copy["content"] = truncated
             out.append(copy)
     return out
+
+
+def _message_content(message) -> str | None:
+    """The text content of a langchain message or a plain dict, else None."""
+    if isinstance(message, dict):
+        content = message.get("content")
+    else:
+        content = getattr(message, "content", None)
+    return content if isinstance(content, str) else None
+
+
+def _is_tool_result(message) -> bool:
+    """True for a tool-result message in either shape (langchain or dict)."""
+    return isinstance(message, ToolMessage) or (
+        isinstance(message, dict) and message.get("role") == "tool")
+
+
+def _is_system_message(message) -> bool:
+    """True for a system message in either shape — rule 8c's gate excludes it."""
+    return isinstance(message, SystemMessage) or (
+        isinstance(message, dict) and message.get("role") == "system")
+
+
+def _tool_call_pairs(messages: list) -> dict[str, tuple[str | None, str | None]]:
+    """tool_call_id -> (command argument, tool name) for every call in the
+    conversation, langchain and dict shapes both. A dict assistant's
+    `tool_calls` entries pair through their JSON-encoded `function.arguments`."""
+    pairs: dict[str, tuple[str | None, str | None]] = {}
+    for m in messages:
+        if isinstance(m, dict):
+            calls = m.get("tool_calls") or []
+            for tc in calls:
+                call_id = tc.get("id")
+                if not call_id:
+                    continue
+                function = tc.get("function") or {}
+                name = function.get("name")
+                command = None
+                raw_args = function.get("arguments")
+                if isinstance(raw_args, str):
+                    try:
+                        args = json.loads(raw_args)
+                    except ValueError:
+                        args = None
+                    if isinstance(args, dict):
+                        command = args.get("command")
+                elif isinstance(raw_args, dict):
+                    command = raw_args.get("command")
+                pairs[call_id] = (command, name)
+        else:
+            for tc in getattr(m, "tool_calls", None) or []:
+                call_id = tc.get("id")
+                if not call_id:
+                    continue
+                args = tc.get("args")
+                command = args.get("command") if isinstance(args, dict) else None
+                pairs[call_id] = (command, tc.get("name"))
+    return pairs
+
+
+def _result_name(message) -> str | None:
+    """A tool-result message's own `name`, either shape."""
+    if isinstance(message, dict):
+        return message.get("name")
+    return getattr(message, "name", None)
+
+
+def _note_command(message, pairs: dict) -> str:
+    """Rule 8c's `{command}`: the first existing value, in order — the paired
+    call's `command` argument, the call's tool name, the result message's
+    `name`, then `tool`."""
+    call_id = (message.get("tool_call_id") if isinstance(message, dict)
+               else getattr(message, "tool_call_id", None))
+    if call_id in pairs:
+        command, name = pairs[call_id]
+        return command or name
+    return _result_name(message) or "tool"
+
+
+def conversation_tokens(messages: list) -> int:
+    """Rule 8c's approximate conversation token count: the sum of the stored
+    messages' character lengths, divided by 4 and rounded down. Tool-call
+    arguments and the system prompt do not count (a system message rides the
+    request, not this list, but one present here is skipped anyway); a message
+    with no content contributes 0."""
+    total = 0
+    for m in messages:
+        if _is_system_message(m):
+            continue
+        content = _message_content(m)
+        if content:
+            total += len(content)
+    return total // 4
+
+
+def compact_stale_results(messages: list) -> list:
+    """Rule 8c (#138): pure tiered compaction of the model-facing exploration
+    conversation. Ungated — the middleware owns the trigger. Applied newest
+    first over the tool results: the newest `COMPACT_KEEP_RESULTS` result
+    keeps its full body; only the newest `COMPACT_MAX_RESULTS` results carry a
+    body at all, every older one becoming the one-line note
+    `[compacted away by the patroller: `{command}` returned {total} characters]`
+    whatever its length; inside that window the results past the keep window
+    are excerpted when longer than `COMPACT_RESULT_CHARS` — half the cap from
+    each end around the marker `[compacted by the patroller: first {head} and
+    last {tail} of {total} characters kept]` — and pass through unchanged
+    otherwise. Every message keeps its order, role, and `tool_call_id`; a
+    short in-window result gets no marker. Non-tool messages pass through
+    verbatim, object identity included. Returns a new list; the input (the
+    stored conversation the reporting pass reads under its own rule 7e
+    compaction) is never mutated. Duck-types langchain message objects and
+    plain dicts."""
+    results = [i for i, m in enumerate(messages) if _is_tool_result(m)]
+    pairs = _tool_call_pairs(messages)
+
+    def replaced(original, content: str):
+        if isinstance(original, ToolMessage):
+            return ToolMessage(content=content,
+                               tool_call_id=original.tool_call_id,
+                               name=original.name)
+        copy = dict(original)
+        copy["content"] = content
+        return copy
+
+    out = list(messages)
+    # position 0 is the newest result (last in document order)
+    for position, index in enumerate(reversed(results)):
+        if position < COMPACT_KEEP_RESULTS:
+            continue  # the keep window: the newest result(s) stay whole
+        original = messages[index]
+        body = _message_content(original) or ""
+        if position >= COMPACT_MAX_RESULTS:
+            out[index] = replaced(original, (
+                f"[compacted away by the patroller: `{_note_command(original, pairs)}` "
+                f"returned {len(body)} characters]"))
+        elif len(body) > COMPACT_RESULT_CHARS:
+            head = COMPACT_RESULT_CHARS // 2
+            tail = COMPACT_RESULT_CHARS - head
+            marker = (f"[compacted by the patroller: first {head} and last "
+                      f"{tail} of {len(body)} characters kept]")
+            out[index] = replaced(original,
+                                  body[:head] + "\n" + marker + "\n" + body[-tail:])
+    return out
+
+
+class ConversationCompactionMiddleware(AgentMiddleware):
+    """Rule 8c (#138): the process-owned gate. Before every exploration model
+    call, when the conversation's approximate token count exceeds
+    `COMPACT_TRIGGER_TOKENS`, the model-facing request is swapped for its
+    `compact_stale_results` image. Only the request changes — the agent state
+    keeps the full conversation, so the reporting pass (and pod-log
+    visibility) still carries every observation. The shape pass is untouched:
+    it is a separate model invocation outside this agent."""
+
+    def _apply(self, request) -> None:
+        if conversation_tokens(request.messages) > COMPACT_TRIGGER_TOKENS:
+            request.messages = compact_stale_results(request.messages)
+
+    def wrap_model_call(self, request, handler):
+        self._apply(request)
+        return handler(request)
+
+    async def awrap_model_call(self, request, handler):
+        self._apply(request)
+        return await handler(request)
 
 
 def classify_exception(exc: BaseException) -> str:
@@ -3442,7 +3649,11 @@ async def _run_patrol(delivered_marker: dict[str, bool], *, kubectl: str,
         # only meaningful tool is the guarded kubectl_readonly above — no shell, no
         # filesystem writes, read-only by construction. (deepagents refuses a
         # FilesystemMiddleware without read_file; it backs tool-result offloading.)
-        middleware=[FilesystemMiddleware(tools=["read_file"])],
+        # The ConversationCompactionMiddleware (rule 8c, #138) bounds conversation
+        # growth: it shapes only the model-facing request, never the stored
+        # conversation the reporting pass reads.
+        middleware=[FilesystemMiddleware(tools=["read_file"]),
+                    ConversationCompactionMiddleware()],
     )
 
     # Each LLM round costs ~2 graph steps (model node + tools node); the structured

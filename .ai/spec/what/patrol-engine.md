@@ -98,7 +98,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     contain is rule 29b's business. ADR
     `decisions/0032-no-patrol-history-prose.md` records the
     teach-don't-strip decision.
-3g. **Log pulls are windowed and never repeated** [PLANNED: #138]. The
+3g. **Log pulls are windowed and never repeated** [DONE: #138]. The
     system prompt teaches one log-specific rule. The clause sits
     immediately after rule 3d's field-selection paragraph, inside rule 3's
     step (1). The clause is:
@@ -164,7 +164,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     truncation on node stats dumps), so the bound is cumulative too — per-turn
     caps bound the wrong thing, and a warn-only alarm does not stop in-flight
     spend (ADR 0027).
-8c. **Bounded conversation growth** [PLANNED: #138]. The process compacts
+8c. **Bounded conversation growth** [DONE: #138]. The process compacts
     the conversation the model sees before an exploration model call. The process owns the
     gate. It calls the pure transform on the model-facing request only when
     the conversation's approximate token count exceeds
@@ -268,7 +268,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     - Warning events (rule 3a layer 6): `type=Warning` — a warnings-only
       events table naming the demo's two problems (the crash-loop `BackOff`,
       the NotReady worker's `NodeNotReady`).
-    - The windowed log pull (rule 3g) [PLANNED: #138]: keyed on
+    - The windowed log pull (rule 3g) [DONE: #138]: keyed on
       `--since-time` and on `--tail=`, both returning the same recent lines
       of the crash-looping demo pod. The last line is the refused database
       connection that drives the restart loop:
@@ -285,7 +285,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
       mode deliberately does not serve it — a flat `get events` query gets
       rule 14's no-fixture message.
     - The log fixture is keyed on `--since-time` and `--tail=`, not on
-      `logs` [PLANNED: #138]. The taught form is the windowed pull (rule 3g).
+      `logs` [DONE: #138]. The taught form is the windowed pull (rule 3g).
       So a flat log pull gets rule 14's no-fixture message, like the
       `type=Warning` precedent.
 14. An unmatched dry-cluster command returns a "no fixture" message that lists the
@@ -309,7 +309,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 - `COMPACT_TRIGGER_TOKENS` 16,000, `COMPACT_KEEP_RESULTS` 1,
   `COMPACT_RESULT_CHARS` 1,000, `COMPACT_MAX_RESULTS` 10 — the rule 8c
   conversation-growth bounds (hard-coded, read at call time, not
-  env-configurable) [PLANNED: #138]
+  env-configurable) [DONE: #138]
 - Engine constants (not configurable): temperature 0.3, completion-token
   bounds — `REQUEST_MAX_TOKENS` 16000 per exploration turn,
   `REPORT_MAX_TOKENS` 28000 per structured reporting/repair call
@@ -335,7 +335,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
-| #138 | Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000 |
+| ~~#138~~ | ~~Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000~~ |
 | ~~#41~~ | ~~The user prompt carries the runbook note when an index is configured (rule 11; `runbooks.md`), and the agent state holds the index as an in-memory file the model reads with `read_file`. No new tool, no tool-surface change~~ |
 | ~~#101~~ | ~~The engine-constants line above carries `REPORT_MAX_TOKENS` **28000**~~ |
 | ~~#97~~ | ~~The reporting/repair completion bound drops to `REPORT_MAX_TOKENS` 24000 in the engine-constants line above~~ |
@@ -361,7 +361,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
   config surface~~
 - **~~#85~~** — ~~Prompt teaching that the wiki records current state, not patrol history (rule 3f; the behavior is `wiki-memory.md` rule 29b, the contract text `reporting-notifications.md` rule 5, ADR 0032): the system prompt carries one clause naming git history as the record of what changed when and asking for current state only — no per-patrol headline, no `History:` list, no "as of patrol #N" chronology — plus the short-intro instruction. Teaching only: no new config surface, no guard
   change, rule 3's patrol-order wording unchanged. Impl commit also syncs `AGENTS.md`'s test list and `how/project-structure.md`'s `SYSTEM_PROMPT` row (its teaching list gains rule 3f)~~
-- **#138** — Two halves, one contract (ADR 0044). The prompt teaches the
+- **~~#138~~** — ~~Two halves, one contract (ADR 0044). The prompt teaches the
   windowed, never-repeated log pull (rule 3g). The process compacts the
   model-facing conversation (rule 8c). The newest tool result stays whole.
   The next nine keep a 1,000-character head+tail excerpt plus a marker. Older
@@ -375,4 +375,4 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
   `AGENTS.md`'s test list, `how/agent-engine.md`, and
   `how/project-structure.md`. Those files gain the middleware wiring, the
   cost-accounting note, the compaction function and middleware entries, the
-  four constants, and the `tests/test_conversation_growth.py` row.
+  four constants, and the `tests/test_conversation_growth.py` row.~~

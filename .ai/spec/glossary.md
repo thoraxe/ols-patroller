@@ -188,7 +188,7 @@ redefined here.
   exhausted, and ~700–800 s of generation at the ~35–40 output tok/s the
   #97 retry measured — inside the gateway's ~900 s window; still above
   #63's ~20k observed completion).
-- **Conversation compaction** [PLANNED: #138] (`patrol-engine.md` rule 8c) — the
+- **Conversation compaction** [DONE: #138] (`patrol-engine.md` rule 8c) — the
   process-owned shrink of the model-facing exploration request. Above
   `COMPACT_TRIGGER_TOKENS` (16,000 approximate tokens), the newest
   `COMPACT_KEEP_RESULTS` tool result stays whole. The results after it, still

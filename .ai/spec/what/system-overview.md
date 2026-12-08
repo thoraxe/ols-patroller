@@ -49,7 +49,7 @@ wrong. It is a hacky single-file PoC (`patrol.py`, deepagents engine) tracked in
 ### Component Inventory
 
 7. **Patrol engine** — deepagents agent loop, tool surface, step budget, termination,
-   dry-cluster mode, conversation compaction [PLANNED: #138] (`patrol-engine.md`).
+   dry-cluster mode, conversation compaction [DONE: #138] (`patrol-engine.md`).
 8. **Read-only guard** — the single cluster tool `kubectl_readonly`: verb whitelist,
    Secret-access ban (all Secret access — names and metadata included, not just
    values) [DONE: #33], raw-path (`--raw`) refusal, local-file/credential-flag
@@ -212,7 +212,7 @@ fed back to the model (the cap envelope; the truncated view itself is head+tail 
 `OUT_HEAD` 9,000 / `OUT_TAIL` 5,000, `kubectl-guard.md` rule 11 [DONE: #10]);
 the conversation-growth bounds `COMPACT_TRIGGER_TOKENS` = 16,000,
 `COMPACT_KEEP_RESULTS` = 1, `COMPACT_RESULT_CHARS` = 1,000, and
-`COMPACT_MAX_RESULTS` = 10 (`patrol-engine.md` rule 8c) [PLANNED: #138];
+`COMPACT_MAX_RESULTS` = 10 (`patrol-engine.md` rule 8c) [DONE: #138];
 the prompt's soft turn target `SOFT_TARGET_TURNS` = 20, decoupled from the hard
 `max_steps` budget (`patrol-engine.md` rule 8a) [DONE: #10]; model temperature 0.3, completion-token bounds —
 `REQUEST_MAX_TOKENS` 16000 per exploration turn, `REPORT_MAX_TOKENS` 28000
