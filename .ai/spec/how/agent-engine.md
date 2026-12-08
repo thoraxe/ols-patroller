@@ -10,13 +10,17 @@ gotchas an agent must know before touching this code.
 | `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 28000 for the shape pass) [DONE: #49; max_tokens split: DONE: #63 — was a flat 16000; DONE: #88 — the reporting bound drops 64000 → 32000; DONE: #97 — drops again to 24000 with the cheap first attempt; DONE: #101 — retunes 24000 → 28000] |
 | `_disable_default_subagent` | Registers a `HarnessProfile` disabling deepagents' general-purpose `task` subagent |
 | `make_kubectl_tool` | Wraps the guarded `kubectl_readonly` as the single langchain tool |
+| `conversation_tokens` | Rule 8c's approximate count: summed message character lengths ÷ 4, system prompt and tool-call arguments excluded [DONE: #138] |
+| `compact_stale_results` | Rule 8c's pure tiered compaction — newest result whole, next nine a head+tail excerpt plus a marker, older ones a one-line note naming the command [DONE: #138] |
+| `ConversationCompactionMiddleware` | Rule 8c's process-owned gate — swaps the model-facing request for its compacted image above `COMPACT_TRIGGER_TOKENS`; the stored conversation is untouched [DONE: #138] |
 | `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119]. Both accept `runbook_records`, the startup-validated index (`runbooks.md` rule 5) [DONE: #41] |
 | `FIXTURES` / `fixture_for` | Dry-cluster substitution inside the tool |
 
 ## Data Flow
 
 `_run_patrol` → `create_deep_agent(model, tools=[kubectl_readonly], system_prompt,
-middleware=[FilesystemMiddleware(tools=["read_file"])])` →
+middleware=[FilesystemMiddleware(tools=["read_file"]),
+ConversationCompactionMiddleware()])` →
 `agent.astream({"messages", "files"}, config={"recursion_limit": max_steps * 2 + 12},
 stream_mode="values")` → per-state
 iteration over new messages (token accounting from `AIMessage.usage_metadata`; per-turn
@@ -33,6 +37,17 @@ shape pass over the accumulated message list.
   `FilesystemMiddleware(tools=["read_file"])` on the in-memory `StateBackend`. This is
   the minimum deepagents allows — it refuses a FilesystemMiddleware without
   `read_file` because that backs tool-result offloading.
+- **Conversation compaction middleware (rule 8c, #138):** a second middleware,
+  `ConversationCompactionMiddleware`, sits next to the filesystem one. Its
+  `wrap_model_call`/`awrap_model_call` hooks run before every exploration
+  model call; above `COMPACT_TRIGGER_TOKENS` (16,000 approximate tokens —
+  `conversation_tokens` over the request's messages) it replaces
+  `request.messages` with `compact_stale_results(request.messages)`. Only the
+  request changes: the agent state keeps the full conversation, so the shape
+  pass (and pod-log visibility) still sees every observation, and its own
+  rule-7e `compact_messages` runs as before. The shape pass is a separate
+  model invocation outside the agent, so it never passes through this gate
+  [DONE: #138].
 - **In-memory runbook index:** with a set, valid, non-empty `PATROL_RUNBOOK_INDEX`
   (or `--runbook-index`), `_run_patrol` renders the records and seeds them as a
   `FileData` entry under `files['/runbooks.md']` in the astream input — the agent
@@ -140,3 +155,8 @@ shape pass over the accumulated message list.
   `make_model(timeout=REPORT_TIMEOUT, max_tokens=REPORT_MAX_TOKENS)` call,
   the repair pass keeps reusing that instance, and the bounds stay
   constants rather than env config.
+- **Cost accounting (rule 8c, #138):** the `[patrol] tokens: in=… out=…` console
+  line states the measured per-patrol exploration input cost (from
+  `usage_metadata` on streamed `AIMessage`s, exploration turns only), so a soak
+  can verify the compaction actually lowered the turn cost. It is existing
+  #10 behavior, unchanged by #138 [DONE: #138].

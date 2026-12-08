@@ -324,7 +324,16 @@ under current policy (clean implementation review + `implementation-complete`):
   userinfo, form not index membership), the expiry/truncation preservation
   pins, the `REPORT_CONTRACT` clause with its absence from `SYSTEM_PROMPT`, and
   the startup config errors (flag and `PATROL_RUNBOOK_INDEX`, exit 1 before any
-  wiki touch, offline modes exempt).
+  wiki touch, offline modes exempt); and `tests/test_conversation_growth.py` covers
+  the conversation-growth contract (#138, ADR 0044: rule 8c's four hard-coded
+  `COMPACT_*` constants and their no-env pin, the `compact_stale_results` tier
+  matrix — keep window, head+tail excerpt around the marker, command-note
+  precedence, dict shapes, purity, id/order preservation — rule 3g's verbatim
+  log clause and its placement, and the rules-13/13a windowed-log fixtures and
+  the flat-pull no-fixture message), plus the #138 wiring legs in
+  `test_patrol_deepagents.py` (the middleware shaping the model-facing request
+  while the reporting pass keeps the whole conversation, the off-below-trigger
+  guard, the whole-conversation trigger count, and the strict `>` boundary).
 - `wiki/` (the wiki directory: `cluster-wiki.md` + its git repo) is a runtime
   artifact (gitignored) — never commit it.
 - Roadmap: GitHub issues + milestones, not documents. Spec files mark planned

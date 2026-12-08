@@ -11,12 +11,13 @@ frontmatter parsing], `apprise>=1.9` [DONE: #9 — multi-sink notifications;
 | Region | Key Symbols | Responsibility |
 |---|---|---|
 | config | constants listed below | Env-derived config + constants, read once at import; some read at call time — see Naming Conventions |
-| prompts | `SYSTEM_PROMPT`, `WIKI_SEED` | Patrol framing (layered sweeps, Secret access, current state); wiki bootstrap content |
+| prompts | `SYSTEM_PROMPT`, `WIKI_SEED` | Patrol framing (layered sweeps, Secret access, windowed log pulls, current state); wiki bootstrap content |
 | fixtures | `FIXTURES`, `fixture_for` | Dry-cluster canned outputs (substring match, first wins), extended to model the taught sweep |
 | report schema | `Finding`, `PatrolReport` | Pydantic output contract |
 | guard | `kubectl_readonly`, `resolve_kubectl`, `make_kubectl_tool`, `guard_refusal` | Read-only cluster CLI tool + its langchain wrapper; the refusal predicate is pure |
 | remote target | `API_SERVER`, `API_TOKEN`, `api_config_errors`, `configure_kubectl_target`, `build_kubeconfig`, `write_kubeconfig`, `remove_kubeconfig` | Optional remote target (`kubectl-guard.md` rules 12a–12e) [DONE: #122] |
 | model/engine | `make_model(*, timeout=REQUEST_TIMEOUT)`, `_disable_default_subagent` | `ChatOpenAI` construction at the request bound; deepagents harness profile to kill the default subagent |
+| conversation compaction | `COMPACT_TRIGGER_TOKENS`, `COMPACT_KEEP_RESULTS`, `COMPACT_RESULT_CHARS`, `COMPACT_MAX_RESULTS`, `conversation_tokens`, `compact_stale_results`, `ConversationCompactionMiddleware` | The rule 8c (#138) model-facing exploration-request compaction: the approximate-count gate and the pure tiered transform (newest whole → excerpts → notes), applied by the middleware before every exploration model call [DONE: #138] |
 | output | `preview`, `notify`, `parse_notify_urls`, `report_notify_type`, `report_fields`, `REPORT_CONTRACT`, `wiki_size_note`, the notification-dedup symbols | Console/apprise output; report normalization; the reporting-pass instructions and the wiki size note |
 | egress | `egress_destinations`, `resolve_hosts`, `render_egress_policy` | The egress allowlist contract (`egress-control.md` rules 4–6, ADR 0030): derivation, resolution, rendering |
 | runbook index | `RUNBOOK_INDEX_FILE`, `RUNBOOK_INDEX_MAX_CHARS`, `RUNBOOK_SYMPTOM_KEYS`, `RUNBOOK_NOTE`, `parse_runbook_index`, `render_runbook_index`, `read_runbook_index`, `_runbook_url_error` | The curated offline runbook index (`runbooks.md` rules 1–9, ADR 0043): bounded YAML parsing, the deterministic model-facing render, the startup read, and the url form check shared with rule 12d [DONE: #41] |
@@ -66,6 +67,11 @@ Module detail:
     7e: 500 characters since #97, 1,500 before; passed by `shape_report` to
     `compact_messages`, for every attempt of every mode — `SHAPE_TOOL_KEEP_RETRY`
     is retired) [DONE: #66] [DONE: #97].
+  - Conversation-growth bounds (rule 8c, #138): `COMPACT_TRIGGER_TOKENS`
+    (16,000 approximate tokens), `COMPACT_KEEP_RESULTS` (1),
+    `COMPACT_RESULT_CHARS` (1,000), `COMPACT_MAX_RESULTS` (10) — hard-coded,
+    read at call time by `conversation_tokens` and `compact_stale_results`,
+    never env-configurable [DONE: #138].
   - Egress-policy constants: `EGRESS_POLICY_NAME` (`ols-patroller-egress`) and
     `EGRESS_DNS_NAMESPACES` (`openshift-dns`, `kube-system`; the cluster-DNS
     allowance of rule 6) [DONE: #34].
@@ -280,6 +286,7 @@ Other paths:
 | `wiki/` | Runtime artifact — the wiki directory: `cluster-wiki.md` + its git repo; **gitignored**, never commit [DONE: #3 — was a bare `cluster-wiki.md` beside `patrol.py`] |
 | `tests/` | Contract tests; the test map is below the table. |
 | `tests/test_remote_api.py` | Remote-target contract tests (#122): the config matrix, private kubeconfig, startup wiring, and the guard-refusal coverage that stays in `test_egress_control.py` / `test_secret_access.py`. |
+| `tests/test_conversation_growth.py` | Conversation-growth contract tests (#138): the rule 8c constants and their no-env pin, the `compact_stale_results` tier matrix (keep window, head+tail excerpt, note command precedence, dict shapes, purity, id/order preservation), the rule 3g log clause in `SYSTEM_PROMPT`, and the rule 13/13a windowed-log fixtures; the engine wiring is the #138 e2e in `test_patrol_deepagents.py`. |
 | `pyproject.toml`, `uv.lock` | Project + dev dependency groups for the test environment (`uv run --group dev pytest tests/`); mirrors `patrol.py`'s PEP 723 inline metadata (range constraints) — the image instead installs the exactly-pinned `requirements.txt` [DONE: #1] |
 | `Containerfile` | In-cluster image build recipe: ubi9-minimal base, version-pinned + checksum-verified `oc`/`kubectl` client, pip install from `requirements.txt`, non-root random-UID, default command `--loop --interval 21600 --wiki /wiki/cluster-wiki.md` [DONE: #1] [DONE: #25] (`what/container-image.md`) |
 | `requirements.txt` | Exact pins (`name==version`) of the PEP 723 top-level runtime set; installed into the image at build time [DONE: #1] |

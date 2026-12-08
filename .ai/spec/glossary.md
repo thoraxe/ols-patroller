@@ -188,6 +188,14 @@ redefined here.
   exhausted, and ~700–800 s of generation at the ~35–40 output tok/s the
   #97 retry measured — inside the gateway's ~900 s window; still above
   #63's ~20k observed completion).
+- **Conversation compaction** [DONE: #138] (`patrol-engine.md` rule 8c) — the
+  process-owned shrink of the model-facing exploration request. Above
+  `COMPACT_TRIGGER_TOKENS` (16,000 approximate tokens), the newest
+  `COMPACT_KEEP_RESULTS` tool result stays whole. The results after it, still
+  inside the newest `COMPACT_MAX_RESULTS`, keep a 1,000-character head+tail
+  excerpt plus a marker, unless the result already fits the cap. Older ones
+  become a one-line note naming the command. The stored conversation is
+  unchanged.
 - **Budget cut** — a patrol ended by exhausting `max_steps` LLM turns instead of
   self-terminating; the report then covers only what was observed.
 - **Token cut** — the cumulative input-token soft-stop (#10,
@@ -300,7 +308,8 @@ redefined here.
   memory & wiki usability (#89: one repo, one branch per cluster; #13: fleet
   spoke push/hub read; #86: anomaly-log character cap; #106: the empty-wiki
   reason names bound truncation; #119: a patrol that fails before its report
-  notifies), v0.4.1 runbook references, stage 1 (#41), future (#12, #14–#16,
+  notifies), v0.4.1 runbook references, stage 1 (#41), v0.4.2
+  patrol-reliability patch (#138), future (#12, #14–#16,
   #31, #87, #99, #131–#134). Plans live
   in GitHub issues; #9/#11 were promoted into v0.1 (#9's original dedup scope
   later moved to #35) and #20 slotted into v0.2
