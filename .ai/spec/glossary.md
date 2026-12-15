@@ -157,7 +157,7 @@ redefined here.
   verbatim plus the observed report's findings, asking for a minimal merge —
   the old wiki rewritten with the findings folded in. Its own findings are
   never delivered (it never saw the cluster); only its wiki is used.
-  [PLANNED: #137 — the pass is chunked over the old wiki's designated
+  [DONE: #137 — the pass is chunked over the old wiki's designated
   sections (`reporting-notifications.md` rule 7d's amendment); the merge ask
   and the findings ride each chunk prompt.]
 - **Minimal write** — the model-free fallback behind the wiki-repair pass
@@ -171,7 +171,7 @@ redefined here.
 - **Shape pass** — the tool-free structured-output pass (`shape_report`) that
   converts a finished patrol conversation into the typed `PatrolReport`. Same
   pattern as the OLS agentic sandbox.
-  [PLANNED: #137 — the pass emits across a sequence of calls: the head call
+  [DONE: #137 — the pass emits across a sequence of calls: the head call
   plus the wiki-chunk calls below.]
 - **Head call** — the shape pass's first call in report mode (#137): a
   `ReportHead` schema returning the findings and notifications only. The
@@ -196,7 +196,7 @@ redefined here.
   shrinks, and its corrective asks for the FULL `updated_wiki` *without
   padding* — never a shorter wiki (rule 5's completeness clause). Non-gateway
   failures keep the append-only retry.
-  [PLANNED: #137 — the retry is per call over the `ReportHead`/`WikiChunk`
+  [DONE: #137 — the retry is per call over the `ReportHead`/`WikiChunk`
   schemas (rule 7j), and the head call's ceiling retry carries no size note
   (rule 6a moves the note to the wiki-chunk calls).]
 - **First-attempt-cheap shape** (#97, ADR 0034; bound retuned by #101, ADR 0036) —

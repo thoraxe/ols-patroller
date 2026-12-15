@@ -7,7 +7,7 @@ gotchas an agent must know before touching this code.
 
 | Symbol | Responsibility |
 |---|---|
-| `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 28000 for the shape pass) [DONE: #49; max_tokens split: DONE: #63 — was a flat 16000; DONE: #88 — the reporting bound drops 64000 → 32000; DONE: #97 — drops again to 24000 with the cheap first attempt; DONE: #101 — retunes 24000 → 28000] |
+| `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 28000 per shape call since #137) [DONE: #49; split + retunes: #63, #88, #97, #101; per-call + the 60000 patrol budget: #137 — detail below] |
 | `_disable_default_subagent` | Registers a `HarnessProfile` disabling deepagents' general-purpose `task` subagent |
 | `make_kubectl_tool` | Wraps the guarded `kubectl_readonly` as the single langchain tool |
 | `conversation_tokens` | Rule 8c's approximate count: summed message character lengths ÷ 4, system prompt and tool-call arguments excluded [DONE: #138] |
@@ -15,6 +15,16 @@ gotchas an agent must know before touching this code.
 | `ConversationCompactionMiddleware` | Rule 8c's process-owned gate — swaps the model-facing request for its compacted image above `COMPACT_TRIGGER_TOKENS`; the stored conversation is untouched [DONE: #138] |
 | `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119]. Both accept `runbook_records`, the startup-validated index (`runbooks.md` rule 5) [DONE: #41] |
 | `FIXTURES` / `fixture_for` | Dry-cluster substitution inside the tool |
+
+- **`make_model` bounds history** — the request timeout and completion-token
+  bounds are split per call shape since #49 (#63 split `max_tokens`; #88
+  lowered the reporting bound 64000 → 32000 after a 64k generation hit the
+  gateway's ~900 s wall clock; #97 lowered it again to 24000 with the cheap
+  first attempt; #101 retuned it to 28000 after the first attempt exhausted
+  24000 with the gateway window far from binding); since #137 the reporting
+  bound applies per call of the chunked pass (rule 8a's amendment), with
+  `REPORT_PATROL_TOKENS` (60000) bounding the report pass's whole sequence
+  (rule 8c) [DONE: #137].
 
 ## Data Flow
 
@@ -122,7 +132,10 @@ shape pass over the accumulated message list.
   `make_model(timeout=REQUEST_TIMEOUT)` (max_tokens defaults to
   `REQUEST_MAX_TOKENS`) and the shape pass's with
   `make_model(timeout=REPORT_TIMEOUT, max_tokens=REPORT_MAX_TOKENS)` (the
-  repair call reuses the shape instance). The e2e seam passes the bounds
+  repair calls reuse the shape instance; since #137 the reporting bounds
+  apply per call of the chunked pass — rule 8a's amendment — with
+  `REPORT_PATROL_TOKENS` (60000) bounding the report pass's whole
+  sequence, rule 8c [DONE: #137]). The e2e seam passes the bounds
   through — `ScriptedEndpoint.model` accepts (and ignores) the `timeout` and
   `max_tokens` kwargs. Real-run evidence: a 59-tool-call fresh-cluster patrol's
   reporting call timed out at 300 s on attempt 1 and succeeded on attempt

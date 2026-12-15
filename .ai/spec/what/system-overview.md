@@ -223,7 +223,7 @@ per structured reporting/repair call
 24000 → 28000], the report pass's per-patrol completion budget
 `REPORT_PATROL_TOKENS` 60000 with chunk bounds `REPORT_CHUNK_CHARS` 10000
 and `REPORT_WIKI_CHUNKS` 3 (`reporting-notifications.md` rule 8c)
-[PLANNED: #137], request
+[DONE: #137], request
 timeout — `REQUEST_TIMEOUT` 300 s per exploration turn, `REPORT_TIMEOUT`
 900 s per structured reporting/repair call
 (`reporting-notifications.md` rule 8a) [DONE: #49 — was a flat 300 s on
@@ -260,7 +260,7 @@ documents). Milestone shape:
 
 | Ticket | Summary |
 |---|---|
-| #137 | Chunked reporting pass (rules 6a/7j/8c in `reporting-notifications.md`, ADR 0045): the pass emits a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with the per-patrol completion budget `REPORT_PATROL_TOKENS` 60000 joining the constant line. Tracked in milestone v0.4.2 (patch) |
+| ~~#137~~ | ~~Chunked reporting pass (rules 6a/7j/8c in `reporting-notifications.md`, ADR 0045): the pass emits a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with the per-patrol completion budget `REPORT_PATROL_TOKENS` 60000 joining the constant line. Tracked in milestone v0.4.2 (patch)~~ |
 | ~~#122~~ | ~~Optional remote cluster target (`kubectl-guard.md` rules 12a–12e, ADR 0041): `PATROL_API_SERVER` and `PATROL_API_TOKEN` build a private kubeconfig for every kubectl call. One process targets one cluster; no fleet read. Tracked in milestone v0.4.0~~ |
 | ~~#119~~ | ~~Pre-report failure notification (rules 5 and 15; `reporting-notifications.md` rule 7i, `wiki-memory.md` rule 33, ADR 0040). The patrol sends one FAILURE notification naming the error, then raises. Loop mode's catch-and-continue and `--once`'s nonzero exit do not change. The wiki does not change either: no write, no commit, no clock advance. Tracked in milestone v0.4.0~~ |
 | ~~#89~~ | ~~Fleet wiki layout: one remote repo holds one branch per cluster (rules 4a/4a1/4e/4f1/4f2 in `wiki-memory.md`, ADR 0039). The configuration surface changes: `PATROL_CLUSTER_ID` must be a slug, and it names the cluster branch; `PATROL_WIKI_REMOTE` receives the same-named branch. The `WIKI_BRANCH_PREFIX` constant joins the hard-coded constant line. Tracked in milestone v0.4.0~~ |

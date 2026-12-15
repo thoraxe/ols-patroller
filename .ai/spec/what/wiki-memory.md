@@ -608,7 +608,7 @@ attempt, and then the old wiki wins. Persistence problems degrade, never block.
     beyond the shape pass, which keeps its own schema-retry). A repaired report
     whose wiki validates replaces the first report wholesale (findings,
     notifications, wiki).
-    [PLANNED: #137 — the repair pass is chunked over the rejected wiki's
+    [DONE: #137 — the repair pass is chunked over the rejected wiki's
     sections (`reporting-notifications.md` rules 6a/7a): the `WikiChunk`
     binding per call, the same reporting bounds, per-call retries under
     rule 7j. The repaired wiki replaces the first report's wiki; the first
@@ -1108,7 +1108,7 @@ load-bearing constraint of #5).
     re-stated after the corrective, so the note follows the contract
     there — still the last text of the prompt, still exactly once.) It is carried in every report-pass invocation — the
     report pass and the rule-18 validation-repair pass:
-    [PLANNED: #137 — the note rides the wiki-chunk calls only
+    [DONE: #137 — the note rides the wiki-chunk calls only
     (`reporting-notifications.md` rule 6a): the head call carries no note,
     and every wiki-chunk call's final user message ends with it — the
     retry correctives of a chunk call included, exactly once per prompt.]
@@ -1306,7 +1306,7 @@ write.
     Everything else about the merge is unchanged — the ask is still
     minimal, and a merge that preserved a per-patrol HEADLINE log would
     re-teach the model exactly the prose rule 29b forbids.]
-    [PLANNED: #137 — the pass is chunked over the old wiki's sections
+    [DONE: #137 — the pass is chunked over the old wiki's sections
     (`reporting-notifications.md` rules 6a/7d): the `WikiChunk` binding per
     call, the same reporting bounds, per-call retries under rule 7j, each
     chunk prompt carrying the old wiki's designated sections plus the
@@ -1506,7 +1506,7 @@ write.
 
 | Ticket | Summary |
 |---|---|
-| #137 | Chunked reporting pass (`reporting-notifications.md` rules 6a/7j/8c, ADR 0045): the repair passes here are chunked over their wiki in play (rules 18/30 amendments) and the size note rides the wiki-chunk calls only (rule 29a's amendment). The wiki half of the issue's interim mitigation — a wiki pruned under `WIKI_CHAR_BUDGET` — is rules 28–29 as they stand, unchanged |
+| ~~#137~~ | ~~Chunked reporting pass (`reporting-notifications.md` rules 6a/7j/8c, ADR 0045): the repair passes here are chunked over their wiki in play (rules 18/30 amendments) and the size note rides the wiki-chunk calls only (rule 29a's amendment). The wiki half of the issue's interim mitigation — a wiki pruned under `WIKI_CHAR_BUDGET` — is rules 28–29 as they stand, unchanged~~ |
 | ~~#41~~ | ~~Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md`~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
 | ~~#119~~ | ~~Pre-report failure notification (rule 33's amendment, ADR 0040): a patrol that raises before it delivers a report sends one FAILURE message and writes nothing. No schema change: `wiki_version` stays 1. Impl commit also syncs `AGENTS.md`'s test list~~ |

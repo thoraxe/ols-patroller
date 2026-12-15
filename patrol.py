@@ -152,6 +152,22 @@ REPORT_TIMEOUT  = 900  # seconds per structured reporting/repair call
 # (#63's ~20k observed completion).
 REQUEST_MAX_TOKENS = 16_000  # completion tokens per exploration turn
 REPORT_MAX_TOKENS  = 28_000  # completion tokens per structured reporting/repair call
+# The chunked reporting pass (reporting-notifications.md rules 6a/7j/8c, #137;
+# ADR 0045). Hard-coded like the bounds above, not env-configurable: the
+# gateway caps ONE request near ~900 s, and on a reasoning model a single
+# call cannot carry the 13-17k reasoning baseline plus the whole re-emitted
+# wiki — so the pass emits one report across a head call plus wiki-chunk
+# calls, each inside the per-call bounds, and REPORT_PATROL_TOKENS bounds
+# the whole sequence's completion spend per patrol (2 x REPORT_MAX_TOKENS
+# <= 60000 <= 4 x REPORT_MAX_TOKENS: two full-bound calls fit, and the pass
+# stays inside its 2-4-call window). The chunk bounds size the section
+# plan: REPORT_CHUNK_CHARS < WIKI_CHAR_BUDGET (a chunk never asks for a
+# whole budget-sized wiki) and 2 x REPORT_CHUNK_CHARS >= WIKI_CHAR_BUDGET
+# (a budget-sized wiki plans near two chunks). Retuning any of them is a
+# spec change, not a config knob.
+REPORT_PATROL_TOKENS = 60_000  # completion tokens per patrol across the report pass
+REPORT_CHUNK_CHARS   = 10_000  # measured characters a chunk's sections target
+REPORT_WIKI_CHUNKS   = 3       # max wiki-chunk calls per pass invocation
 OUT_CAP    = 15_000  # max chars of tool output fed back to the model
 # Head+tail split of rule 11's truncated output (kubectl-guard.md rule 11, #10;
 # ADR 0027): kubectl tables carry headers/oldest rows at the head, logs and
@@ -913,6 +929,32 @@ class PatrolReport(BaseModel):
         description="ONLY warn/crit items a human should actually see, as human-readable messages")
     updated_wiki: str = Field(default="",
                               description="FULL new markdown content of the cluster wiki")
+
+
+# The chunked shape pass's model-facing schemas (reporting-notifications.md
+# rule 6a, #137; ADR 0045). The patrol-level PatrolReport above is unchanged —
+# it is now the ASSEMBLED product: the head call returns the findings and
+# notifications, the wiki-chunk calls return designated sections of the wiki,
+# and the process assembles the PatrolReport from them. The write tail sees no
+# difference.
+class ReportHead(BaseModel):
+    """The head call's schema (rule 6a, #137): the PatrolReport fields minus
+    the wiki. Report mode makes this call first; the repair modes make no
+    head call (their findings are already known)."""
+    findings: list[Finding] = Field(default_factory=list,
+                                    description="Everything worth recording from this patrol")
+    notifications: list[str] = Field(
+        default_factory=list,
+        description="ONLY warn/crit items a human should actually see, as human-readable messages")
+
+
+class WikiChunk(BaseModel):
+    """One wiki-chunk call's schema (rule 6a, #137): a single content field
+    holding the designated sections of the wiki — the first chunk also
+    everything before them (frontmatter block, level-1 heading, opening
+    prose)."""
+    content: str = Field(default="",
+                         description="The markdown of this call's designated wiki sections")
 
 
 # --------------------------------------------------------------------------- helpers
@@ -1754,6 +1796,127 @@ def classify_exception(exc: BaseException) -> str:
     return text
 
 
+# ------------------------------------------------ chunked reporting pass
+# Rules 6a/7j/8c (#137; ADR 0045). The pass emits one report across a
+# sequence of structured-output calls — a ReportHead call then one to three
+# WikiChunk calls over a section plan — each inside the existing per-call
+# bounds, because the model gateway caps one request near ~900 s and a
+# reasoning model's 13-17k-token reasoning baseline plus the whole re-emitted
+# wiki does not fit under REPORT_MAX_TOKENS in one call. Everything below is
+# pure or log-only: the write tail, the PatrolReport contract, and every
+# failure net (rules 7b, 7i, 33) are unchanged — a chunk sequence that cannot
+# complete is exactly today's empty-updated_wiki arrival.
+
+
+def plan_wiki_chunks(content, *, target_chars: int = REPORT_CHUNK_CHARS,
+                     max_chunks: int = REPORT_WIKI_CHUNKS) -> list[list[str]]:
+    """Rule 6a (#137): the pure section plan — the five canonical sections
+    (wiki-memory.md rule 5) grouped into contiguous groups, packed greedily
+    in canonical order while a group's measured sections stay at or under
+    `target_chars`. A section over the target is never split (it forms its
+    own group and the packing continues around it); more groups than
+    `max_chunks` merge their overflow into the last group. A tiny or empty
+    wiki (or no wiki at all) plans one group. A section's measure is its
+    lines from its heading to the next level-2 heading, fence-aware, heading
+    line included; a missing section measures zero. The content measured is
+    the caller's wiki in play — the on-disk wiki in report mode, the
+    rejected wiki in rule-7a mode, the old wiki in rule-7d mode."""
+    measures: dict[str, int] = {}
+    if content:
+        lines = content.split("\n")
+        for name, body_start, body_end in _scan_sections(lines):
+            measures[name] = len("\n".join(lines[body_start - 1:body_end]))
+    groups: list[list[str]] = []
+    current: list[str] = []
+    current_chars = 0
+    for name in WIKI_SECTIONS:
+        size = measures.get(name, 0)
+        if current and current_chars + size > target_chars:
+            groups.append(current)
+            current, current_chars = [], 0
+        current.append(name)
+        current_chars += size
+    if current:
+        groups.append(current)
+    if len(groups) > max_chunks:
+        overflow = [name for group in groups[max_chunks - 1:] for name in group]
+        return [*groups[:max_chunks - 1], overflow]
+    return groups
+
+
+def assemble_wiki(chunks) -> str:
+    """Rule 6a (#137): join the accepted chunk contents in plan order, one
+    blank line between — the assembled wiki is the report's updated_wiki."""
+    return "\n\n".join(chunks)
+
+
+def chunk_section_errors(content, designated, *, first: bool) -> list[str]:
+    """Rule 6a (#137): the pure chunk gate. Every designated section heading
+    must be present, as its exact `## <Name>` line; no other level-2 heading
+    is allowed; the frontmatter block must be present when `first`.
+    Fence-aware (a `## ` line inside a fenced code block is prose, rule 11's
+    discipline). A chunk with errors is a failed attempt (rule 7j)."""
+    errors: list[str] = []
+    if first and _split_frontmatter(content) is None:
+        errors.append("the first chunk must open with the frontmatter block "
+                      "('---' fence lines)")
+    sections = _scan_sections(content.split("\n"))
+    present = {name for name, _, _ in sections}
+    for name in designated:
+        if name not in present:
+            errors.append(f"missing the designated section heading: ## {name}")
+    for name, _, _ in sections:
+        if name not in designated:
+            errors.append(f"unexpected level-2 heading: ## {name}")
+    return errors
+
+
+def _chunk_reference(content, group, first: bool) -> str:
+    """Rule 6a (#137): the wiki-in-play excerpt a chunk prompt carries in
+    the repair modes (rules 7a/7d): everything before the first designated
+    section — the frontmatter block, the level-1 heading, the opening prose
+    — when `first`, plus each designated section's lines (heading included),
+    in document order."""
+    if not content:
+        return ""
+    lines = content.split("\n")
+    sections = _scan_sections(lines)
+    wanted = set(group)
+    picked = [(body_start - 1, body_end) for name, body_start, body_end in
+              sections if name in wanted]
+    if first:
+        picked = [(0, picked[0][0] if picked else len(lines)), *picked]
+    out: list[str] = []
+    for start, end in picked:
+        out.extend(lines[start:end])
+    return "\n".join(out)
+
+
+def _head_fields(result) -> tuple[list, list[str]]:
+    """(findings, notifications) from a parsed ReportHead — pydantic model
+    or dict, `report_fields`-style duck typing. Any parsed head is a legal
+    result (zero findings is a clean cluster, rule 7b's keying guard)."""
+    if isinstance(result, ReportHead):
+        return list(result.findings), [m for m in result.notifications if m]
+    if isinstance(result, dict):
+        findings = [Finding.model_validate(f) if isinstance(f, dict) else f
+                    for f in (result.get("findings") or [])]
+        return findings, [m for m in (result.get("notifications") or []) if m]
+    return [], []
+
+
+def _chunk_content(result) -> str:
+    """The content of a parsed WikiChunk — pydantic model or dict; a
+    missing or non-string content reads as empty (the rule-7b family)."""
+    if isinstance(result, WikiChunk):
+        return result.content
+    if isinstance(result, dict):
+        content = result.get("content")
+    else:
+        content = getattr(result, "content", None)
+    return content if isinstance(content, str) else ""
+
+
 async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
                        repair: tuple[str, list[str]] | None = None,
                        wiki_repair: tuple[str, list, list] | None = None,
@@ -1762,45 +1925,59 @@ async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
 
     Same pattern as the OLS agentic sandbox's "shape pass": the agent explores
     freely (auto tool choice, natural termination); this pass converts the
-    conversation — including the patrol's plain-text final summary, if it wrote
-    one — into the typed PatrolReport. It runs identically whether the patrol
-    completed naturally or was cut off by the step budget, so there is one
-    reporting code path and no salvage special-case.
+    conversation — including the patrol's plain-text final summary, if it
+    wrote one — into the typed PatrolReport. It runs identically whether the
+    patrol completed naturally or was cut off by the step budget, so there is
+    one reporting code path and no salvage special-case.
 
-    `repair=(rejected_wiki, errors)` re-invokes this pass as the wiki-validation
-    repair pass (wiki-memory.md rule 18): the user message states the previous
-    wiki failed skeleton validation and carries the error list and the rejected
-    wiki, asking for a corrected PatrolReport. At most one repair pass per
-    patrol — the caller owns that bound.
+    Since #137 (reporting-notifications.md rule 6a, ADR 0045) the pass emits
+    one report across a SEQUENCE of structured-output calls, not one call —
+    the model gateway caps a request near ~900 s, and on a reasoning model
+    one request cannot carry the reasoning tokens plus the whole re-emitted
+    wiki. In report mode a head call (schema `ReportHead`: findings +
+    notifications) comes first, then one to three wiki-chunk calls (schema
+    `WikiChunk`: one `content` field) over the pure `plan_wiki_chunks`
+    section plan measured from the wiki in play, assembled by the pure
+    `assemble_wiki` and gated per chunk by the pure `chunk_section_errors`.
+    The repair modes make no head call (their findings are already known).
+    Every call carries the compacted conversation (rule 7e) and
+    REPORT_CONTRACT, and keeps the per-call machinery of rules 7/7b/7c/7f/
+    7g/7h (rule 7j): one internal retry, the reason classification, the
+    labeled attempt-failure log line, and the ceiling-aware gateway retry.
 
-    `wiki_repair=(old_wiki, findings, notifications)` re-invokes this pass as
-    the wiki-repair pass (reporting-notifications.md rule 7d, #60): the user
-    message states the reporting pass could not emit the wiki and carries the
-    old on-disk wiki verbatim plus the observed report's findings and
-    notifications, asking for the old wiki rewritten minimally — the findings
-    merged in, everything else preserved bar the patrol-history prose the
-    no-patrol-history rule drops (wiki-memory.md rule 29b, #85). At most one
-    wiki-repair invocation per patrol — the caller owns that bound; the mode
-    shares everything else (the PatrolReport binding, the internal
-    parse/empty retry of rules 7/7b). The caller never delivers this call's own
-    findings or notifications (it never saw the cluster) — only its wiki is
-    used.
+    `repair=(rejected_wiki, errors)` re-invokes this pass as the
+    wiki-validation repair pass (wiki-memory.md rule 18): the chunk prompts
+    state the previous wiki failed skeleton validation and carry the error
+    list plus the rejected wiki's designated sections, asking for corrected
+    chunks. At most one repair pass per patrol — the caller owns that
+    bound. The repaired wiki replaces the first report's wiki; the first
+    report's findings and notifications still deliver (rule 19's guarantee)
+    — this pass returns none of its own, and the caller carries the first
+    report's forward.
 
-    A parsed result whose `updated_wiki` is empty is a failed attempt too
-    (reporting-notifications.md rule 7b, #51) — the patrol cannot distinguish
-    an omitted field from a deliberate no-op, so the contract removes the
-    no-op meaning entirely. It is retried once with a corrective message that
-    names the empty wiki and demands the full content (distinct from the
-    generic invalid-report corrective); the repair pass shares the
-    classification. Across failure compositions the pass returns the LAST
-    result that parsed — a wiki-less report included, so its findings still
-    deliver — and None only when no attempt parsed (rule 7's total failure).
-    Its reason names bound truncation when the attempt reached its completion
-    bound (reporting-notifications.md rule 7h, #106): `empty wiki (truncated at
-    max_tokens)` instead of plain `empty wiki`, built by the pure
-    `empty_wiki_reason` over the shared `hit_completion_bound` predicate —
-    observation only, so the retry, the corrective, and the return above are
-    untouched.
+    `wiki_repair=(old_wiki, findings, notifications)` re-invokes this pass
+    as the wiki-repair pass (reporting-notifications.md rule 7d, #60): the
+    chunk prompts state the reporting pass could not emit the wiki and
+    carry the old wiki's designated sections plus the observed
+    findings/notifications, asking for the old wiki rewritten minimally —
+    the findings merged in, everything else preserved bar the
+    patrol-history prose the no-patrol-history rule drops (wiki-memory.md
+    rule 29b, #85). At most one wiki-repair invocation per patrol — the
+    caller owns that bound. The caller never delivers this call's own
+    findings or notifications (it makes none) — only its wiki is used.
+
+    A parsed chunk with empty `content` is the rule-7b empty-wiki family
+    (reporting-notifications.md rules 7b/7j): a failed attempt, retried
+    once with the named corrective; a chunk sequence that never completes
+    arrives at the caller as an empty `updated_wiki`, so the warning, the
+    keep-old-wiki outcome, and the wiki-repair net behind it are unchanged.
+    In report mode the head's findings and notifications still return with
+    that empty wiki (a wiki omission must never cost the patrol its
+    observations); a head call that fails both attempts ends the pass with
+    None (rule 7's total failure). A half-assembled wiki is never written.
+    The empty-chunk reason names bound truncation when the attempt reached
+    its completion bound (rule 7h, #106): `empty wiki (truncated at
+    max_tokens)` instead of plain `empty wiki`.
 
     A None/unparsed result's failure reason is classified from the raw model
     response (reporting-notifications.md rule 7c, #63): the structured output
@@ -1811,27 +1988,50 @@ async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
     their own message as the reason. Read-only diagnostics: the retry, the
     corrective message, and the keep-old-wiki outcomes are untouched.
 
-    `current_wiki` is the wiki in play (wiki-memory.md rule 29a, #67): every
-    report-pass invocation appends its deterministic `wiki_size_note` as the
-    last text of the attempt's prompt — after REPORT_CONTRACT on the first
-    attempt, after the corrective on a retry, a blank line between. The
-    report pass passes the on-disk wiki; the validation-repair mode measures
-    its `rejected_wiki` argument instead; the wiki-repair mode appends none
-    (its ask is a minimal merge that preserves the old wiki minus the
-    patrol-history prose rule 29b drops). No `current_wiki` (or an empty one)
-    renders no note.
+    `current_wiki` is the wiki in play (wiki-memory.md rule 29a, #67): the
+    on-disk wiki in report mode, whose deterministic `wiki_size_note` rides
+    the wiki-chunk calls' final user message — after REPORT_CONTRACT on the
+    first attempt, after the corrective on a retry, a blank line between,
+    last. The head call carries no note (rule 6a); the validation-repair
+    mode measures its `rejected_wiki` argument instead; the wiki-repair
+    mode appends none (its ask is a minimal merge that preserves the old
+    wiki minus the patrol-history prose rule 29b drops). No wiki in play
+    (or an empty one) renders no note.
 
-    The retry is ceiling-aware (reporting-notifications.md rule 7g, #88/#97):
-    when attempt 1 failed at the model gateway (a rule-7f `gateway failure
-    (...)`) reason), attempt 2 discards the attempt-1 message list, rebuilds its
-    base from the raw conversation compacted at the same `SHAPE_TOOL_KEEP` cap
-    (the single cap every attempt sends), and appends one user message — the
-    mode's prefix, the pinned ceiling corrective, REPORT_CONTRACT (the rebuilt
-    base no longer carries it), then the size note last. Every other failure
-    keeps the append-only retry and the same `SHAPE_TOOL_KEEP` base, so an
-    empty wiki is still answered by re-demanding the wiki, never by asking for
-    brevity.
+    The retry is ceiling-aware (reporting-notifications.md rule 7g, #88/#97)
+    and per call since #137 (rule 7j): when a call's attempt 1 failed at
+    the model gateway (a rule-7f `gateway failure (...)` reason), attempt 2
+    discards the attempt-1 message list, rebuilds its base from the raw
+    conversation compacted at the same `SHAPE_TOOL_KEEP` cap (the single
+    cap every attempt sends), and appends one user message — the call's
+    framing, the pinned ceiling corrective, REPORT_CONTRACT (the rebuilt
+    base no longer carries it), then the size note last where the call
+    carries one. Every other failure keeps the append-only retry and the
+    same `SHAPE_TOOL_KEEP` base, so an empty chunk is still answered by
+    re-demanding the wiki, never by asking for brevity.
+
+    The per-patrol completion budget (rule 8c, #137) governs the report
+    pass only: REPORT_PATROL_TOKENS (60000) completion tokens across its
+    head and wiki-chunk calls and their retries. After each call the pass
+    adds the call's `usage_metadata` `output_tokens` (reasoning included; a
+    call with no count adds zero); before each call it checks the spend —
+    at or above the budget it makes no further calls, returns the head's
+    findings with an empty `updated_wiki` (the rule-7b family), and prints
+    one stderr line. At pass end one spend line prints in every outcome,
+    failure included. The repair modes sit outside the budget (one repair
+    and one wiki-repair per patrol keeps their counts bounded).
     """
+    report_mode = repair is None and wiki_repair is None
+    # Rule 6a (#137): the wiki in play drives the section plan — the
+    # on-disk wiki in report mode, the rejected wiki in rule-7a mode, the
+    # old wiki in rule-7d mode.
+    if wiki_repair is not None:
+        wiki_in_play = wiki_repair[0]
+    elif repair is not None:
+        wiki_in_play = repair[0]
+    else:
+        wiki_in_play = current_wiki or ""
+    plan = plan_wiki_chunks(wiki_in_play)
     # Rule 7g (#88/#97): the pinned ceiling corrective — the retry now sends
     # the same floor payload as attempt 1, so its value is labeling the
     # failure and re-stating the ask (the full wiki, without padding), not
@@ -1841,47 +2041,8 @@ async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
         "the request took too long. Return the PatrolReport again, stated without "
         "padding: the FULL updated_wiki unchanged in content, findings at one line "
         "each, no optional prose around the report.")
-    if repair is None and wiki_repair is None:
-        prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
-                  "The patrol completed and wrote its final summary. "
-                  if not budget_cut else
-                  "You are the REPORTING PASS for the cluster patrol recorded above. "
-                  "The patrol was CUT OFF by its step budget mid-exploration; commands "
-                  "marked 'not executed' never ran. Report only on what was actually "
-                  "observed. ")
-    elif wiki_repair is not None:
-        old_wiki, obs_findings, obs_notifications = wiki_repair
-        prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
-                  "The reporting pass could not emit the updated_wiki — it returned "
-                  "an empty one even after its retry. Produce a corrected PatrolReport "
-                  "whose updated_wiki is the old wiki below rewritten MINIMALLY: fold "
-                  "the observed findings in. Drop patrol-history prose while "
-                  "merging: no per-patrol headline log, no History: list, no "
-                  "\"as of patrol #N\" chronology — git history is the record.\n\n"
-                  "The old on-disk wiki is:\n\n" + old_wiki + "\n\n"
-                  "The patrol's observed findings were:\n"
-                  + _render_observed(obs_findings)
-                  + "\n\nThe patrol's notifications were:\n"
-                  + _render_observed(obs_notifications)
-                  + "\n\nDo not invent new findings — merge the observed ones above "
-                    "into the old wiki.")
-    else:
-        rejected_wiki, wiki_errors = repair
-        prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
-                  "Your previous updated_wiki FAILED the wiki skeleton validation and "
-                  "was REJECTED — it was not written. Produce a corrected PatrolReport "
-                  "whose updated_wiki fixes EVERY validation error below:\n"
-                  + "\n".join(f"- {e}" for e in wiki_errors)
-                  + "\n\nThe rejected wiki was:\n\n" + rejected_wiki + "\n")
-    # Rule 7e (#66): the pass carries the COMPACTED conversation, never the
-    # raw one — the compaction is uniform across every mode (report, repair,
-    # wiki-repair) and input-side only. The corrective retry messages this
-    # pass appends below ride after the compacted base, untruncated; the
-    # caller's messages list is never mutated (the exploration conversation
-    # stays intact for pod-log visibility).
-    # Rule 29a (#67): the size note measures the wiki-in-play — the rejected
-    # wiki in validation-repair mode, none at all in wiki-repair mode — and
-    # rides after the contract / corrective on every attempt.
+    # Rule 29a (#67, amended by #137): the size note rides the wiki-chunk
+    # calls' final user message, last; the head call carries none.
     if wiki_repair is not None:
         note = ""
     elif repair is not None:
@@ -1889,83 +2050,245 @@ async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
     else:
         note = wiki_size_note(current_wiki or "")
     note_suffix = f"\n\n{note}" if note else ""
-    base = compact_messages(messages)
-    msgs: list = [*base, {"role": "user",
-                          "content": prefix + REPORT_CONTRACT + note_suffix}]
-    # Rule 7g (#88/#97): attempt 2's prompt when attempt 1 died at the gateway —
-    # the rebuilt base (same cap as attempt 1) plus one message that keeps the
-    # mode's framing, labels the ceiling failure with the pinned corrective,
-    # re-states the contract and its concision ask, and leaves the size note
-    # last.
-    ceiling_prompt = (f"{prefix}\n\n{ceiling_corrective}\n\n"
-                      f"{REPORT_CONTRACT}{note_suffix}")
-    # Rule 7b (#51): the empty-wiki classification keys on the wiki field alone
-    # (zero findings is legal and never triggers it). A wiki-less parse is a
-    # failed attempt — retried with its own named corrective — and the last
-    # result that parsed is what the patrol keeps, so a wiki omission never
-    # costs the patrol its observations.
-    last_parsed = None
-    for attempt in (1, 2):
-        reason = None
-        corrective = "That was not a valid PatrolReport. Produce it now."
-        structured = model.with_structured_output(
-            PatrolReport, method="function_calling", include_raw=True)
-        started = time.monotonic()  # rule 7f (#66): the ceiling is measurable
-        usage = None
-        raw = None  # rule 7h (#106): the truncation signal, when there is one
-        try:
-            result = await structured.ainvoke(msgs)
-            # include_raw envelope (rule 7c, #63): a dict carrying a 'parsed'
-            # key is the raw envelope — its parsed value is the report, its
-            # raw response feeds the classifier, its parsing_error (if any) is
-            # treated as the exception it replaces. Anything else is the
-            # directly-parsed value (older stubs, direct pydantic results).
-            if isinstance(result, dict) and "parsed" in result:
-                parsing_error = result.get("parsing_error")
-                raw = result.get("raw")
-                usage = getattr(raw, "usage_metadata", None)
-                result = result.get("parsed")
-                if parsing_error is not None:
-                    reason = str(parsing_error)
-                elif result is None:
-                    reason = classify_empty_result(raw)
-            if result is not None:
-                if report_fields(result)[2]:
-                    return result
-                last_parsed = result
-                # Rule 7h (#106): one construction site for all three modes —
-                # the reason names bound truncation, no outcome moves.
-                reason = empty_wiki_reason(raw)
-                corrective = ("Your report parsed, but its updated_wiki was empty. "
-                              "updated_wiki is required on every report: return the "
-                              "FULL wiki content even when nothing needs changing — "
-                              "copy unchanged sections verbatim except that "
-                              "patrol-history prose is never carried forward. Produce "
-                              "the complete updated_wiki now.")
-            else:
-                if reason is None:
+    # The mode's framing (rule 6a: every call's prompt is its framing +
+    # REPORT_CONTRACT, plus the note on the wiki-chunk calls).
+    if report_mode:
+        mode_prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
+                       "The patrol completed and wrote its final summary. "
+                       if not budget_cut else
+                       "You are the REPORTING PASS for the cluster patrol recorded above. "
+                       "The patrol was CUT OFF by its step budget mid-exploration; commands "
+                       "marked 'not executed' never ran. Report only on what was actually "
+                       "observed. ")
+    elif wiki_repair is not None:
+        old_wiki, obs_findings, obs_notifications = wiki_repair
+        mode_prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
+                       "The reporting pass could not emit the updated_wiki — it returned "
+                       "an empty one even after its retry. Produce a corrected PatrolReport "
+                       "whose updated_wiki is the old wiki below rewritten MINIMALLY: fold "
+                       "the observed findings in. Drop patrol-history prose while "
+                       "merging: no per-patrol headline log, no History: list, no "
+                       "\"as of patrol #N\" chronology — git history is the record.\n\n"
+                       "The patrol's observed findings were:\n"
+                       + _render_observed(obs_findings)
+                       + "\n\nThe patrol's notifications were:\n"
+                       + _render_observed(obs_notifications))
+    else:
+        rejected_wiki, wiki_errors = repair
+        mode_prefix = ("You are the REPORTING PASS for the cluster patrol recorded above. "
+                       "Your previous updated_wiki FAILED the wiki skeleton validation and "
+                       "was REJECTED — it was not written. Produce a corrected PatrolReport "
+                       "whose updated_wiki fixes EVERY validation error below:\n"
+                       + "\n".join(f"- {e}" for e in wiki_errors))
+
+    def _chunk_call_clause(k: int, group: list[str]) -> str:
+        """Rule 6a (#137): the framing every wiki-chunk call carries — its
+        designated sections by canonical name, the first chunk's frontmatter
+        clause, and the pinned clause about the rest (verbatim)."""
+        clause = ("This is a wiki-chunk call of the reporting pass: it returns "
+                  "only the designated sections of updated_wiki — "
+                  + ", ".join(f"## {name}" for name in group) + ".")
+        if k == 1:
+            clause += (" This is the first wiki-chunk call, so also return "
+                       "everything that precedes the first designated section: "
+                       "the frontmatter block, the level-1 heading, and the "
+                       "opening prose.")
+        clause += (" This call returns only the designated sections; the other "
+                   "sections come in later calls.")
+        return clause
+
+    # Rule 8c (#137): the per-patrol completion budget — report mode only.
+    spend = 0
+    calls = 0
+
+    async def _call(schema, label: str, framing: str, check, call_note_suffix):
+        """Rules 7/7b/7c/7f/7g/7h per call (rule 7j, #137): the structured
+        call with its one internal retry. `check(result)` returns
+        ("ok", value) when the call's result is accepted, ("empty", None)
+        for the rule-7b empty-chunk family, or ("invalid", errors) for a
+        rule-6a gate failure; a None/unparsed/errored result is rule 7's
+        generic failure. `call_note_suffix` is the rule-29a size-note
+        suffix this call carries — the wiki-chunk calls' note, "" for the
+        head (rule 6a). Returns the accepted value, or None when both
+        attempts fail (rule 7j's head-failure / chunk-failure ends)."""
+        nonlocal spend, calls
+        first_prompt = f"{framing}\n\n{REPORT_CONTRACT}{call_note_suffix}"
+        ceiling_prompt = (f"{framing}\n\n{ceiling_corrective}\n\n"
+                          f"{REPORT_CONTRACT}{call_note_suffix}")
+        # Rule 7e (#66): every call carries the COMPACTED conversation —
+        # the corrective retry messages appended below ride after the
+        # compacted base, untruncated; the caller's messages list is never
+        # mutated (the exploration conversation stays intact for pod-log
+        # visibility).
+        msgs: list = [*compact_messages(messages),
+                      {"role": "user", "content": first_prompt}]
+        for attempt in (1, 2):
+            # Rule 8c (#137): before each call the spend check — at or
+            # above the budget no further call is made.
+            if report_mode and spend >= REPORT_PATROL_TOKENS:
+                print(f"[patrol] reporting pass stopped at the patrol "
+                      f"completion budget ({REPORT_PATROL_TOKENS} tokens)",
+                      file=sys.stderr)
+                return None
+            calls += 1
+            structured = model.with_structured_output(
+                schema, method="function_calling", include_raw=True)
+            started = time.monotonic()  # rule 7f (#66): the ceiling is measurable
+            usage = None
+            raw = None  # rule 7h (#106): the truncation signal, when there is one
+            reason = None
+            corrective = "That was not a valid PatrolReport. Produce it now."
+            try:
+                result = await structured.ainvoke(msgs)
+                # include_raw envelope (rule 7c, #63): a dict carrying a
+                # 'parsed' key is the raw envelope — its parsed value is the
+                # result, its raw response feeds the classifier, its
+                # parsing_error (if any) is treated as the exception it
+                # replaces. Anything else is the directly-parsed value
+                # (older stubs, direct pydantic results).
+                if isinstance(result, dict) and "parsed" in result:
+                    parsing_error = result.get("parsing_error")
+                    raw = result.get("raw")
+                    usage = getattr(raw, "usage_metadata", None)
+                    result = result.get("parsed")
+                    if parsing_error is not None:
+                        reason = str(parsing_error)
+                    elif result is None:
+                        reason = classify_empty_result(raw)
+                # Rule 8c (#137): after each call the accounting — the
+                # call's completion tokens, reasoning included; a call
+                # with no count adds zero.
+                if isinstance(usage, dict):
+                    out_n = usage.get("output_tokens")
+                    if isinstance(out_n, int):
+                        spend += out_n
+                if result is not None:
+                    verdict, value = check(result)
+                    if verdict == "ok":
+                        return value
+                    if verdict == "empty":
+                        # Rule 7j (#137): the rule-7b family, chunk-shaped —
+                        # a wiki omission is answered by re-demanding the
+                        # wiki, never by asking for brevity.
+                        reason = empty_wiki_reason(raw)
+                        corrective = ("Your wiki chunk parsed, but its "
+                                      "content was empty. Return the full "
+                                      "markdown for the designated sections "
+                                      "of updated_wiki now.")
+                    else:
+                        # Rule 7j (#137): a rule-6a gate failure names its
+                        # errors and demands the designated sections.
+                        reason = "invalid wiki chunk; " + "; ".join(value)
+                        corrective = ("Your wiki chunk failed the chunk "
+                                      "check: " + "; ".join(value) +
+                                      ". Return the full markdown for the "
+                                      "designated sections of updated_wiki "
+                                      "now.")
+                elif reason is None:
                     reason = "empty result"
-        except Exception as e:  # noqa: BLE001
-            reason = classify_exception(e)  # rule 7f (#66)
-        elapsed = int(time.monotonic() - started)
-        # Rule 7f (#88): the attempt's token counts make the ceiling and its
-        # throughput readable from pod logs in every failure mode — `?` when
-        # there is no raw response (an exception) or no metadata, so the line
-        # is always the same shape.
-        usage = usage if isinstance(usage, dict) else {}
-        in_tokens = usage.get("input_tokens")
-        out_tokens = usage.get("output_tokens")
-        in_text = in_tokens if isinstance(in_tokens, int) else "?"
-        out_text = out_tokens if isinstance(out_tokens, int) else "?"
-        print(f"[patrol] reporting pass attempt {attempt} failed ({reason}, "
-              f"took {elapsed} s, in {in_text} out {out_text} tokens, "
-              f"bound {REPORT_MAX_TOKENS} tokens)", file=sys.stderr)
-        if reason.startswith("gateway failure ("):  # rule 7g (#88/#97)
-            msgs = [*compact_messages(messages),
-                    {"role": "user", "content": ceiling_prompt}]
+            except Exception as e:  # noqa: BLE001
+                reason = classify_exception(e)  # rule 7f (#66)
+            elapsed = int(time.monotonic() - started)
+            # Rule 7f (#88): the attempt's token counts make the ceiling and
+            # its throughput readable from pod logs in every failure mode —
+            # `?` when there is no raw response (an exception) or no
+            # metadata, so the line is always the same shape. Rule 7j
+            # (#137): the line names its call.
+            usage_d = usage if isinstance(usage, dict) else {}
+            in_tokens = usage_d.get("input_tokens")
+            out_tokens = usage_d.get("output_tokens")
+            in_text = in_tokens if isinstance(in_tokens, int) else "?"
+            out_text = out_tokens if isinstance(out_tokens, int) else "?"
+            print(f"[patrol] reporting pass {label} attempt {attempt} failed "
+                  f"({reason}, took {elapsed} s, in {in_text} out {out_text} "
+                  f"tokens, bound {REPORT_MAX_TOKENS} tokens)", file=sys.stderr)
+            if reason.startswith("gateway failure ("):  # rule 7g (#88/#97)
+                msgs = [*compact_messages(messages),
+                        {"role": "user", "content": ceiling_prompt}]
+            else:
+                msgs = [*msgs, {"role": "user",
+                                "content": corrective + call_note_suffix}]
+        return None
+
+    # Rule 6a (#137): report mode makes the head call first; the repair
+    # modes make none (their findings are already known).
+    findings: list = []
+    notifications: list[str] = []
+    if report_mode:
+        head = await _call(ReportHead, "report head",
+                           mode_prefix + "This call returns only the report head: "
+                           "the findings and notifications. The updated_wiki "
+                           "comes in later calls.",
+                           lambda result: ("ok", _head_fields(result)),
+                           "")  # rule 6a (#137): the head call carries no note
+        if head is None:
+            # Rule 7j (#137): a head call that fails both attempts ends the
+            # pass — rule 7's total failure. Rule 8c (#137): the spend line
+            # prints in every outcome, failure included.
+            print(f"[patrol] reporting pass spent {spend} completion tokens "
+                  f"across {calls} calls (budget {REPORT_PATROL_TOKENS})",
+                  file=sys.stderr)
+            return None
+        findings, notifications = head
+    chunks: list[str] = []
+    for k, group in enumerate(plan, start=1):
+        label = (f"wiki chunk {k}" if report_mode else
+                 f"wiki chunk {k} (wiki repair)" if wiki_repair is not None else
+                 f"wiki chunk {k} (repair)")
+        if report_mode:
+            framing = (_chunk_call_clause(k, group)
+                       + "\n\nThe patrol's findings were:\n"
+                       + _render_observed([f.model_dump() for f in findings]))
+        elif wiki_repair is not None:
+            framing = (mode_prefix
+                       + "\n\nThe old wiki's designated sections for this call "
+                       + ("— the first chunk, so the opening (frontmatter block, "
+                          "level-1 heading, opening prose) rides with them — are "
+                          if k == 1 else "are ")
+                       + "below:\n\n" + _chunk_reference(old_wiki, group, k == 1)
+                       + "\n\n" + _chunk_call_clause(k, group)
+                       + "\n\nDo not invent new findings — merge the observed "
+                         "ones above into the old wiki.")
         else:
-            msgs = [*msgs, {"role": "user", "content": corrective + note_suffix}]
-    return last_parsed
+            framing = (mode_prefix
+                       + "\n\nThe rejected wiki's designated sections for this call "
+                       + ("— the first chunk, so the opening (frontmatter block, "
+                          "level-1 heading, opening prose) rides with them — are "
+                          if k == 1 else "are ")
+                       + "below. Return them corrected:\n\n"
+                       + _chunk_reference(rejected_wiki, group, k == 1)
+                       + "\n\n" + _chunk_call_clause(k, group))
+        first = k == 1
+
+        def _check(result, designated=group, chunk_first=first):
+            content = _chunk_content(result)
+            if not content:
+                return ("empty", None)  # rule 7b via rule 7j (#137)
+            errors = chunk_section_errors(content, designated, first=chunk_first)
+            if errors:
+                return ("invalid", errors)
+            return ("ok", content)
+
+        content = await _call(WikiChunk, label, framing, _check, note_suffix)
+        if content is None:
+            # Rule 7j (#137): a chunk that still fails after its retry ends
+            # the chunk sequence — a half-assembled wiki is never written.
+            break
+        chunks.append(content)
+    updated_wiki = assemble_wiki(chunks) if len(chunks) == len(plan) else ""
+    if report_mode:
+        # Rule 8c (#137): the spend line prints at pass end in every
+        # outcome, failure included.
+        print(f"[patrol] reporting pass spent {spend} completion tokens "
+              f"across {calls} calls (budget {REPORT_PATROL_TOKENS})",
+              file=sys.stderr)
+        return PatrolReport(findings=findings, notifications=notifications,
+                            updated_wiki=updated_wiki)
+    # Rules 7a/7d (#137): the repair modes return the assembled wiki only —
+    # their findings and notifications are never delivered (the first
+    # report's deliver; the caller's keep-old-wiki legs apply on failure).
+    return PatrolReport(findings=[], notifications=[],
+                        updated_wiki=updated_wiki)
 
 
 # --------------------------------------------------------------------------- wiki schema
@@ -3790,7 +4113,10 @@ async def _run_patrol(delivered_marker: dict[str, bool], *, kubectl: str,
 
     # Wiki gate (#5, rules 15-19): the model's wiki is validated before it may
     # replace memory. Invalid -> exactly one repair pass; a repair whose wiki
-    # validates replaces the report wholesale, otherwise the old wiki stands
+    # validates replaces the report's WIKI (since #137 the repair call no
+    # longer re-emits findings or notifications — rule 7a's amendment: the
+    # first report's findings and notifications still deliver, rule 19's
+    # guarantee unchanged in effect), otherwise the old wiki stands
     # and the FIRST report's findings/notifications still deliver (rule 19: a
     # wiki-format failure never costs the patrol's observations). An empty
     # updated_wiki skips validation and repair entirely (rule 4 unchanged) — by
@@ -3811,13 +4137,14 @@ async def _run_patrol(delivered_marker: dict[str, bool], *, kubectl: str,
             repaired = await shape_report(shape_model, messages, budget_cut,
                                           repair=(new_wiki,
                                                   errors + wiki_budget_warnings(new_wiki)))
-            final = None
+            repaired_wiki = ""
             if repaired is not None:
-                r_findings, r_notifications, r_wiki = report_fields(repaired)
-                if r_wiki and not validate_wiki(r_wiki):
-                    final = (r_findings, r_notifications, r_wiki)
-            if final is not None:
-                findings, notifications, new_wiki = final
+                repaired_wiki = report_fields(repaired)[2]
+            if repaired_wiki and not validate_wiki(repaired_wiki):
+                # Rule 7a's #137 amendment: only the repaired WIKI is taken —
+                # the first report's findings and notifications still
+                # deliver (rule 19's guarantee, unchanged in effect).
+                new_wiki = repaired_wiki
             else:
                 print("[patrol] WARNING: wiki update rejected — the repaired wiki "
                       "still fails skeleton validation; keeping the previous wiki, "

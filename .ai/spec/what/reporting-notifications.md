@@ -11,7 +11,7 @@ in `how/reporting-pipeline.md`.
 1. Every completed patrol yields a `PatrolReport` with exactly three fields:
    `findings` (list of `Finding`), `notifications` (list of strings), and
    `updated_wiki` (full new markdown content of the wiki).
-   [PLANNED: #137 — the patrol-level schema is unchanged, but it is now the
+   [DONE: #137 — the patrol-level schema is unchanged, but it is now the
    **assembled** product: the model-facing schemas are rule 6a's `ReportHead`
    and `WikiChunk`, and the process assembles the `PatrolReport` from them.
    The write tail sees no difference.]
@@ -414,9 +414,9 @@ entry whose status and severity are unchanged is wiki-only.
    `patrol-engine.md` Constraints). The conversation the pass receives is the
    **compacted** one (rule 7e) [DONE: #66] — the raw patrol conversation never
    reaches the reporting call.
-   [PLANNED: #137 — the pass emits one report across a sequence of calls, not
+   [DONE: #137 — the pass emits one report across a sequence of calls, not
    one call (rule 6a). Every call carries the compacted conversation.]
-6a. **Chunked report emission** [PLANNED: #137]. The pass emits one report
+6a. **Chunked report emission** [DONE: #137]. The pass emits one report
     across a sequence of structured-output calls, not one call. Each call
     stays inside the per-call bounds (rules 8a/8b). The model gateway caps
     one request near 900 s. On a reasoning model, one request cannot carry
@@ -489,7 +489,7 @@ entry whose status and severity are unchanged is wiki-only.
     and before the physical wiki write, so exactly one report, the final one, is
     delivered [DONE: #5]. [DONE: #119 — a raise from the repair call itself
     is rule 7i's leg: no report is delivered.]
-    [PLANNED: #137 — the repair pass is chunked like the report pass (rule
+    [DONE: #137 — the repair pass is chunked like the report pass (rule
     6a): its plan comes from the rejected wiki, and each chunk prompt
     carries the validation errors plus the rejected wiki's designated
     sections. The one-repair-pass bound is unchanged. The repair call no
@@ -543,7 +543,7 @@ entry whose status and severity are unchanged is wiki-only.
     Nothing else in this rule moves: the classification, the corrective
     text, the one-retry bound, the last-parsed return, the verbatim
     warning, and the keep-old-wiki outcome are unchanged.]
-    [PLANNED: #137 — the classification generalizes to the chunk: a parsed
+    [DONE: #137 — the classification generalizes to the chunk: a parsed
     chunk with empty `content` is the failed attempt (rule 7j), and a chunk
     sequence that never completes arrives as an empty `updated_wiki`. The
     warning, the keep-old-wiki outcome, and the wiki-repair net behind it
@@ -602,7 +602,7 @@ entry whose status and severity are unchanged is wiki-only.
     that the call's own findings and notifications are never delivered
     (it never saw the cluster), and the minimal-write fallback behind
     it, are `wiki-memory.md` rules 30–32.
-    [PLANNED: #137 — the wiki-repair pass is chunked like the report pass
+    [DONE: #137 — the wiki-repair pass is chunked like the report pass
     (rule 6a): its plan comes from the old wiki, and each chunk prompt
     carries the old wiki's designated sections plus the observed findings
     and notifications. The one-invocation bound is unchanged.]
@@ -763,7 +763,7 @@ entry whose status and severity are unchanged is wiki-only.
     therefore stays distinct and unchanged (rule 7b): a wiki omission is
     still answered by re-demanding the wiki, never by asking for brevity.
     There is exactly one compaction cap in the code (`SHAPE_TOOL_KEEP`).
-    [PLANNED: #137 — the retry is per call now (rule 7j), and the size note
+    [DONE: #137 — the retry is per call now (rule 7j), and the size note
     no longer rides the head call's prompts: rule 6a moves it to the
     wiki-chunk calls, last. A chunk call's ceiling retry carries it as
     every chunk prompt does.]
@@ -881,7 +881,7 @@ entry whose status and severity are unchanged is wiki-only.
       validation repair or the rule-7d wiki repair delivers nothing from the
       first report. Rules 7a, 16, and 19 cover a repair that returns a wiki,
       not one that raises. This rule's message is the patrol's only delivery.
-7j. **Chunk-call attempt semantics** [PLANNED: #137]. Every call — the
+7j. **Chunk-call attempt semantics** [DONE: #137]. Every call — the
     head and each chunk, in every mode — keeps the per-call machinery of
     rules 7, 7b, 7c, 7f, 7g, and 7h: one internal retry, the reason
     classification, the attempt-failure log line, and the ceiling-aware
@@ -928,7 +928,7 @@ entry whose status and severity are unchanged is wiki-only.
     cluster never bootstraps; the shape pass therefore gets the headroom
     the exploration turns do not need (ADR
     `decisions/0018-reporting-pass-own-request-bound.md`).
-    [PLANNED: #137 — the bound applies to **each call** of the pass's
+    [DONE: #137 — the bound applies to **each call** of the pass's
     sequence (rule 6a), not to the sequence as a whole. The per-patrol
     budget is rule 8c.]
 8b. **Per-call-shape completion-token bounds** [DONE: #63]. The two
@@ -1045,7 +1045,7 @@ entry whose status and severity are unchanged is wiki-only.
     change must not carry a classification change through the same gate.
     [DONE: #106 — that deferred item is now specced as rule 7h; nothing
     above moves.]
-8c. **Per-patrol completion budget** [PLANNED: #137]. The report pass may
+8c. **Per-patrol completion budget** [DONE: #137]. The report pass may
     spend at most `REPORT_PATROL_TOKENS` (60000) completion tokens per
     patrol, across its head and wiki-chunk calls and their retries. The
     per-call bound (rule 8b) is unchanged. The budget buys the multi-call
@@ -1180,7 +1180,7 @@ entry whose status and severity are unchanged is wiki-only.
 
 | Ticket | Summary |
 |---|---|
-| #137 | The reporting pass emits chunked (rule 6a): a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with a per-patrol completion budget (rule 8c) — the gateway's ~900 s request window, not the token bound, is the real constraint on reasoning models. Rules 7j and 8c are new; rules 1, 6, 7a, 7b, 7d, 8a carry `[PLANNED: #137]` amendments; ADR 0045 |
+| ~~#137~~ | ~~The reporting pass emits chunked (rule 6a): a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with a per-patrol completion budget (rule 8c) — the gateway's ~900 s request window, not the token bound, is the real constraint on reasoning models. Rules 7j and 8c are new; rules 1, 6, 7a, 7b, 7d, 8a carry `[DONE: #137]` amendments; ADR 0045~~ |
 | ~~#138~~ | ~~Rule 7e notes that exploration compaction (`patrol-engine.md` rule 8c) shapes only the model-facing request. This pass still reads the unchanged stored conversation and compacts it as before~~ |
 | ~~#41~~ | ~~The contract carries the runbook pair (`wiki-memory.md` rule 12d, `runbooks.md`): copy a matched index record's `url` into an entry's `runbook:` pair, link only, never inline a body, never fetch~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |
@@ -1210,11 +1210,11 @@ entry whose status and severity are unchanged is wiki-only.
 | ~~#27~~ | Per-turn output stream on by default (`-q/--quiet` opts out); evidence prints with findings (rule 9a) |
 | ~~#5~~ | Wiki-skeleton validation on `updated_wiki` with one shape-pass repair retry; final-report delivery ordering (rule 7a; contract in `wiki-memory.md` rules 15–19) |
 
-- **#137** — Chunked reporting pass with a per-patrol completion budget (rules 6a, 7j, 8c here; ADR 0045; the issue's option 1): the v0.4.1 soak measured a 13–17k-token reasoning baseline on `glm-5-3`, so `REPORT_MAX_TOKENS` (28000) must hold reasoning plus the whole re-emitted wiki — any over-budget wiki tips the pass into guaranteed truncation, and raising the bound alone trades truncation for a gateway 504 (~900 s request cap, upstream, not ours).
+- **~~#137~~** — ~~Chunked reporting pass with a per-patrol completion budget (rules 6a, 7j, 8c here; ADR 0045; the issue's option 1): the v0.4.1 soak measured a 13–17k-token reasoning baseline on `glm-5-3`, so `REPORT_MAX_TOKENS` (28000) must hold reasoning plus the whole re-emitted wiki — any over-budget wiki tips the pass into guaranteed truncation, and raising the bound alone trades truncation for a gateway 504 (~900 s request cap, upstream, not ours).
   The pass therefore emits one report across a sequence of calls, each inside the existing per-call bounds: a `ReportHead` call (findings + notifications) then one to three `WikiChunk` calls, each returning designated sections of the wiki over the pure `plan_wiki_chunks` section plan (`REPORT_CHUNK_CHARS` 10000, `REPORT_WIKI_CHUNKS` 3, measured from the wiki in play), assembled by the pure `assemble_wiki` and gated per chunk by the pure `chunk_section_errors`.
   A new hard-coded `REPORT_PATROL_TOKENS` (60000) bounds the report pass's total completion spend, with a budget-stop stderr line and an end-of-pass spend line; the stop and any twice-failed chunk land in the rule-7b family (findings deliver, wiki unchanged, wiki-repair net behind it). The repair modes (rules 7a/7d) are chunked on the same plan from their own wiki in play, and the repair call no longer re-emits findings — the first report's deliver.
   `PatrolReport`, the write tail, `REPORT_MAX_TOKENS`, `REPORT_TIMEOUT`, `REPORT_CONTRACT`, and every rule-33/7i net are unchanged. The executable pins live in `tests/test_chunked_reporting.py`, with flipped pins in `test_empty_report.py`, `test_shape_input.py`, `test_wiki_budget.py`, and `test_patrol_deepagents.py` (the e2e fake endpoint serves the two new schemas).
-  A real-cluster soak on a reasoning model — the reporting pass completing on a wiki at or above the soft budget, with the per-patrol spend stated by the spend line and each request inside the window — is the issue's acceptance evidence, and it is not a test. Impl commit also syncs `AGENTS.md`'s test list, `how/reporting-pipeline.md`, `how/agent-engine.md`, `how/project-structure.md`, `patrol-engine.md`'s and `system-overview.md`'s constant lines, and the glossary
+  A real-cluster soak on a reasoning model — the reporting pass completing on a wiki at or above the soft budget, with the per-patrol spend stated by the spend line and each request inside the window — is the issue's acceptance evidence, and it is not a test. Impl commit also syncs `AGENTS.md`'s test list, `how/reporting-pipeline.md`, `how/agent-engine.md`, `how/project-structure.md`, `patrol-engine.md`'s and `system-overview.md`'s constant lines, and the glossary~~
 - **~~#41~~** — ~~Runbook pair in the report contract (rule 5's `[DONE: #41]` block; the home rules are `wiki-memory.md` rule 12d and `runbooks.md`).
   The contract says the model may carry one `runbook: <url>` pair and copies a matched index record's `url` verbatim.
   It repeats the two prohibitions: never copy a runbook body, never fetch a url. Teaching only: no gate, no pass, no configuration key.

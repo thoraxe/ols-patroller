@@ -506,7 +506,7 @@ def test_validation_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     same rule 7b empty-wiki classification."""
     stub = _StubShapeModel([
         _envelope(_raw("stop", 28_000), parsed=_chunk("")),
-        _chunk("fixed wiki")])
+        _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}],
         budget_cut=False, repair=(GOOD_WIKI, ["error one"])))
@@ -520,7 +520,7 @@ def test_wiki_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     construction site, no per-mode wording."""
     stub = _StubShapeModel([
         _envelope(_raw("stop", 28_000), parsed=_chunk("")),
-        _chunk("merged wiki")])
+        _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False,
         wiki_repair=(GOOD_WIKI, [], [])))

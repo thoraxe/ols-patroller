@@ -21,7 +21,7 @@ frontmatter parsing], `apprise>=1.9` [DONE: #9 — multi-sink notifications;
 | output | `preview`, `notify`, `parse_notify_urls`, `report_notify_type`, `report_fields`, `REPORT_CONTRACT`, `wiki_size_note`, the notification-dedup symbols | Console/apprise output; report normalization; the reporting-pass instructions and the wiki size note |
 | egress | `egress_destinations`, `resolve_hosts`, `render_egress_policy` | The egress allowlist contract (`egress-control.md` rules 4–6, ADR 0030): derivation, resolution, rendering |
 | runbook index | `RUNBOOK_INDEX_FILE`, `RUNBOOK_INDEX_MAX_CHARS`, `RUNBOOK_SYMPTOM_KEYS`, `RUNBOOK_NOTE`, `parse_runbook_index`, `render_runbook_index`, `read_runbook_index`, `_runbook_url_error` | The curated offline runbook index (`runbooks.md` rules 1–9, ADR 0043): bounded YAML parsing, the deterministic model-facing render, the startup read, and the url form check shared with rule 12d [DONE: #41] |
-| shape pass | `shape_report` | Tool-free structured-output pass over the finished conversation, with the wiki repair modes |
+| shape pass | `shape_report`, `ReportHead`, `WikiChunk`, `plan_wiki_chunks`, `assemble_wiki`, `chunk_section_errors` | Tool-free structured-output pass over the finished conversation, emitting one report across a head call plus wiki-chunk calls (rule 6a, #137), with the wiki repair modes [DONE: #137] |
 | wiki schema | `validate_wiki`, `stamp_wiki`, `frontmatter_patrol_count`, `expire_stale_entries`, `compact_anomaly_log`, `truncate_closed_entries`, `wiki_live_entry_targets`, `stamp_last_notified`, `carry_last_notified`, `wiki_budget_warnings`, `wiki_stats`, `wiki_churn` | Skeleton validation-on-write, frontmatter stamping, expiry, stats, compaction, caps, budget |
 | wiki git | `wiki_branch`, `ensure_wiki_repo`, `write_wiki_atomic`, `commit_wiki`, `push_wiki`, `wiki_history` | Wiki durability: repo init, atomic write, one commit per changing patrol, bounded best-effort push, read-only history |
 | patrol | `run_patrol` / `_run_patrol` | One patrol end-to-end (async). `run_patrol` is the rule-7i (#119) wrapper |
@@ -67,6 +67,12 @@ Module detail:
     7e: 500 characters since #97, 1,500 before; passed by `shape_report` to
     `compact_messages`, for every attempt of every mode — `SHAPE_TOOL_KEEP_RETRY`
     is retired) [DONE: #66] [DONE: #97].
+  - Chunked reporting bounds (rules 6a/8c, #137): `REPORT_PATROL_TOKENS`
+    (the report pass's per-patrol completion budget: 60000, satisfying
+    2 × `REPORT_MAX_TOKENS` ≤ 60000 ≤ 4 × `REPORT_MAX_TOKENS`) plus
+    `REPORT_CHUNK_CHARS` (10000) and `REPORT_WIKI_CHUNKS` (3) sizing the
+    section plan (10000 < `WIKI_CHAR_BUDGET`, 2 × 10000 ≥ `WIKI_CHAR_BUDGET`);
+    hard-coded, not env-configurable [DONE: #137].
   - Conversation-growth bounds (rule 8c, #138): `COMPACT_TRIGGER_TOKENS`
     (16,000 approximate tokens), `COMPACT_KEEP_RESULTS` (1),
     `COMPACT_RESULT_CHARS` (1,000), `COMPACT_MAX_RESULTS` (10) — hard-coded,
@@ -126,8 +132,9 @@ Module detail:
     prune target or the headroom; when `wiki_live_entry_targets` names an entry,
     one more sentence names those entries and the taught 400-character target
     (rule 29c); empty for empty content; `budget` defaults to `WIKI_CHAR_BUDGET`
-    read at call time; appended by `shape_report` after the contract in
-    report/validation-repair modes [DONE: #67] [DONE: #117].
+    read at call time; appended by `shape_report` to the wiki-chunk calls'
+    final user message (the head call carries none) since #137, in
+    report/validation-repair modes [DONE: #67] [DONE: #117] [DONE: #137].
   - `notification_entry_id(message) -> str | None` — the `[<entry id>]` tag
     parser, rule 4a.
   - `wiki_entry_states(content) -> dict[str, dict]` — the old-vs-new diff
@@ -287,6 +294,7 @@ Other paths:
 | `tests/` | Contract tests; the test map is below the table. |
 | `tests/test_remote_api.py` | Remote-target contract tests (#122): the config matrix, private kubeconfig, startup wiring, and the guard-refusal coverage that stays in `test_egress_control.py` / `test_secret_access.py`. |
 | `tests/test_conversation_growth.py` | Conversation-growth contract tests (#138): the rule 8c constants and their no-env pin, the `compact_stale_results` tier matrix (keep window, head+tail excerpt, note command precedence, dict shapes, purity, id/order preservation), the rule 3g log clause in `SYSTEM_PROMPT`, and the rule 13/13a windowed-log fixtures; the engine wiring is the #138 e2e in `test_patrol_deepagents.py`. |
+| `tests/test_chunked_reporting.py` | Chunked reporting-pass contract tests (#137, rules 6a/7j/8c): the `REPORT_PATROL_TOKENS`/`REPORT_CHUNK_CHARS`/`REPORT_WIKI_CHUNKS` constants and their four inequality guards; the `ReportHead`/`WikiChunk` schemas; the planner/assembly/gate matrices; the `shape_report` head-then-chunk wiring; and the rule-8c budget stop and spend line. |
 | `pyproject.toml`, `uv.lock` | Project + dev dependency groups for the test environment (`uv run --group dev pytest tests/`); mirrors `patrol.py`'s PEP 723 inline metadata (range constraints) — the image instead installs the exactly-pinned `requirements.txt` [DONE: #1] |
 | `Containerfile` | In-cluster image build recipe: ubi9-minimal base, version-pinned + checksum-verified `oc`/`kubectl` client, pip install from `requirements.txt`, non-root random-UID, default command `--loop --interval 21600 --wiki /wiki/cluster-wiki.md` [DONE: #1] [DONE: #25] (`what/container-image.md`) |
 | `requirements.txt` | Exact pins (`name==version`) of the PEP 723 top-level runtime set; installed into the image at build time [DONE: #1] |
@@ -462,11 +470,26 @@ Other-path detail:
   #60]; and the #106 bound-truncation qualifier over `shape_report` (rule 7h: the
   `hit_completion_bound` and `empty_wiki_reason` matrices, the rule-7c/rule-7h agreement pin, the
   qualified and unqualified attempt-failure lines, and the qualifier reaching the report,
-  validation-repair, and wiki-repair modes through the one construction site) [DONE: #106].
+  validation-repair, and wiki-repair modes through the one construction site) [DONE: #106]. Since
+  #137 the matrix serves the chunked pass — the head and chunk calls, the per-call labels on every
+  attempt-failure line, the truncated-empty-chunk qualifier in every mode, and the repair/wiki-repair
+  chunk prompts carrying their wiki in play's designated sections [DONE: #137].
   `test_patrol_deepagents.py` also gains the #60 tail wiring (the wiki-repair pass's prompt and
   never-delivered findings, the repaired wiki writing through the standard tail, the double failure
   minimal-writing the old wiki with the clock advanced, and the legacy no-frontmatter wiki writing
-  nothing) [DONE: #60]. `test_manifests.py` gains the #61 pull-policy invariant (mutable kustomization
+  nothing) [DONE: #60]; since #137 its `ScriptedEndpoint` serves the chunked pass (a `ReportHead`
+  call answered from the current scripted report's findings and notifications, each `WikiChunk` call
+  serving the report's `updated_wiki`), the shape-request counts are head-then-chunk, and the repair
+  pass's findings never re-emit — the first report's deliver [DONE: #137].
+  `test_chunked_reporting.py` — the #137 contract in full: the `REPORT_PATROL_TOKENS` /
+  `REPORT_CHUNK_CHARS` / `REPORT_WIKI_CHUNKS` constants and their four inequality guards, the
+  `ReportHead`/`WikiChunk` model-facing schemas, the `plan_wiki_chunks` planner matrix (seed and
+  empty wikis plan one group, greedy canonical packing, a section never split, max-chunks overflow,
+  the wiki in play measured), the `assemble_wiki` and `chunk_section_errors` gates (fence-aware),
+  the `shape_report` wiring (the verbatim framing clause, the head's findings on the chunk prompts,
+  the size note on the chunk calls only, the per-call labels with repair suffixes, the empty- and
+  invalid-chunk retries, the head double-failure returning `None`), and the rule-8c budget stop and
+  spend line [DONE: #137]. `test_manifests.py` gains the #61 pull-policy invariant (mutable kustomization
   tag → container `imagePullPolicy: Always`; a `sha-…`/digest pin is the other legal form) [DONE:
   #61]. `test_wiki_schema.py` gains the #62 matrix (any value for the process-owned frontmatter fields
   passes the gate; `validate_wiki(WIKI_SEED)` is empty) [DONE: #62]. `test_shape_input.py` —

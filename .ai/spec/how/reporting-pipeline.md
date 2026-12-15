@@ -10,7 +10,11 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
 | `REPORT_CONTRACT` | Instructions appended for the reporting pass — detail below |
 | `wiki_size_note` | Pure model-facing size line (#67, `wiki-memory.md` rule 29a) — detail below |
 | `wiki_live_entry_targets` | Pure live-entry target reader (#117, `wiki-memory.md` rule 29c) — detail below |
-| `shape_report` | Tool-free structured-output pass with one schema retry — detail below |
+| `plan_wiki_chunks` | Pure section plan (rule 6a, #137): the five canonical sections grouped into contiguous groups for the wiki-chunk calls — greedy packing while a group stays at or under `REPORT_CHUNK_CHARS` (measure: a section's lines from its heading to the next level-2 heading, fence-aware, heading included; missing → 0), a section over the target never split, overflow merged into the last of at most `REPORT_WIKI_CHUNKS` groups; a tiny or empty wiki plans one group [DONE: #137] |
+| `assemble_wiki` | Pure assembly (rule 6a, #137): joins the accepted chunk contents in plan order, one blank line between — the assembled wiki is the report's `updated_wiki` [DONE: #137] |
+| `chunk_section_errors` | Pure chunk gate (rule 6a, #137): every designated section heading present as its exact `## <Name>` line, no other level-2 heading, the frontmatter block present on the first chunk — fence-aware; a chunk with errors is a failed attempt (rule 7j) [DONE: #137] |
+| `ReportHead` / `WikiChunk` | The chunked pass's model-facing pydantic schemas (rule 6a, #137): the head returns findings + notifications (the `PatrolReport` fields minus the wiki), a chunk returns one `content` field; the patrol-level `PatrolReport` is now the assembled product [DONE: #137] |
+| `shape_report` | Tool-free structured-output pass emitting one report across a head call plus wiki-chunk calls (rule 6a, #137), each call with one internal retry — detail below |
 | `report_fields` | Normalizes the result (pydantic model or dict) into plain data |
 | `notify` | Console `🔔 NOTIFY` + apprise multi-sink delivery (`PATROL_NOTIFY_URLS`, rules 10a–10c) [DONE: #9] |
 | `notification_entry_id` | Pure parser for a proposed notification's leading `[<entry id>]` tag (rule 4a); `None` for an untagged message [DONE: #35] |
@@ -40,9 +44,12 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
   a record in the index read this patrol, copy that record's `url` verbatim, keep an existing pair unless the condition no longer
   matches, and the two prohibitions: never copy a runbook body into the wiki, never fetch the url (`wiki-memory.md` rule 12d,
   `runbooks.md`). Teaching only: no gate, no pass, no write-path change, and the index text never enters the contract [DONE: #41]
-- **`shape_report`** — Tool-free structured-output pass with one schema retry; `repair=(rejected_wiki, errors)` re-invokes it as the wiki-validation repair pass [DONE: #5]; a parsed result with an empty `updated_wiki` is a failed attempt — retried with a corrective message naming it, a still-empty retry returns the report [DONE: #51]; a `None`/unparsed result's failure reason is classified from the raw response (`classify_empty_result`: truncated-at-max_tokens vs no-tool-call) [DONE: #63];
+- **`shape_report`** — Tool-free structured-output pass with one schema retry per call; `repair=(rejected_wiki, errors)` re-invokes it as the wiki-validation repair pass [DONE: #5]; a parsed result with an empty `updated_wiki` is a failed attempt — retried with a corrective message naming it, a still-empty retry returns the report [DONE: #51]; a `None`/unparsed result's failure reason is classified from the raw response (`classify_empty_result`: truncated-at-max_tokens vs no-tool-call)
+  [DONE: #63];
   `wiki_repair=(old_wiki, findings, notifications)` re-invokes it as the wiki-repair pass — the old wiki verbatim plus the observed findings, minimal-merge ask that drops patrol-history prose rather than carrying it forward (rule 7d's #85 amendment) [DONE: #60]; every report-pass invocation appends the `wiki_size_note` of its wiki-in-play (on-disk wiki for the report pass, rejected wiki for the validation repair; none for the wiki-repair pass) [DONE: #67]; every attempt-failure line carries
-  elapsed seconds and, since #88, the attempt's token counts (`in I out O tokens`, `?` when unknown) [DONE: #66] [DONE: #88]; a gateway-failure retry rebuilds its base at the same cap and re-asks with the pinned ceiling corrective (rule 7g) [DONE: #88] [DONE: #97 — no smaller cap is left, so the retry rebuilds rather than shrinks]; an empty-wiki attempt's reason gains the bound-truncation qualifier (`empty_wiki_reason`, rule 7h) — the retry, corrective, and return are untouched [DONE: #106]
+  elapsed seconds and, since #88, the attempt's token counts (`in I out O tokens`, `?` when unknown) [DONE: #66] [DONE: #88];
+  a gateway-failure retry rebuilds its base at the same cap and re-asks with the pinned ceiling corrective (rule 7g) [DONE: #88] [DONE: #97 — no smaller cap is left, so the retry rebuilds rather than shrinks]; an empty-wiki attempt's reason gains the bound-truncation qualifier (`empty_wiki_reason`, rule 7h) — the retry, corrective, and return are untouched [DONE: #106]; since #137 the pass emits chunked (rule 6a): a `ReportHead` head call then
+  `WikiChunk` calls over the `plan_wiki_chunks` section plan of the wiki in play, gated per chunk by `chunk_section_errors`, assembled by `assemble_wiki`; every call keeps the one-retry machinery with its labeled attempt-failure lines (rule 7j), the repair calls re-emit no findings (the first report's deliver), and a per-patrol completion budget (rule 8c) bounds the report pass's sequence with a budget-stop line and an end-of-pass spend line [DONE: #137]
 - **`truncate_closed_entries`** — Pure closed-entry character cap (rule 28a, #86): `truncate_closed_entries(content, cap) -> (rewritten content, [truncated entry ids] in document order)` — a resolved/expired Anomaly-log entry's continuation prose above `cap` (400 by default) keeps whole lines from the top (head share `cap * 3 // 5` = 240) and from the bottom (the rest = 160), the units between are dropped, and one `_truncated:` marker line names the dropped characters and git retention;
   whole-line and whole-fence keeping, so the truncated wiki still validates; the metadata line, `watching` entries, the Watch-list, the prose sections, and the frontmatter untouched; the pass ignores its own marker when it measures, so a second pass changes nothing; `cap = 0` is marker-only [DONE: #86]
 - **`run_patrol (tail)`** — Validates the report's wiki against the skeleton (one repair pass on failure, `validate_wiki`), delivers findings/notifications, expires stale watch-list entries (`expire_stale_entries`) [DONE: #7], compacts the Anomaly log to its keep budget (`compact_anomaly_log`) [DONE: #40], truncates a closed entry's continuation prose to its character cap (`truncate_closed_entries`, model-authored accepted writes only) [DONE: #86], carries the per-entry `last_notified` clock
@@ -54,60 +61,78 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
 
 `run_patrol`'s accumulated `messages` → `shape_report(model, messages, budget_cut)`:
 
-1. `model.with_structured_output(PatrolReport, method="function_calling")` — a
-   separate tool-free model call.
-2. Prompt = compacted conversation + user message (`prefix + REPORT_CONTRACT`)
-   — `compact_messages(messages)` in every mode (rule 7e) [DONE: #66]; the
-   report and validation-repair modes append the rule-29a size note to the
-   attempt's final user message (after the contract on the first attempt,
-   after the corrective on a retry), a blank line between — the on-disk
-   wiki's count for the report pass, the rejected wiki's for the validation
-   repair, none for the wiki-repair pass [DONE: #67]; the prefix
-   differs by `budget_cut`: "completed and wrote its final summary" vs "CUT OFF …
-   commands marked 'not executed' never ran. Report only on what was actually
-   observed."
-3. On exception or empty result: append "That was not a valid PatrolReport. Produce
-   it now." and retry once — the rule-29a size note is appended last on the
-   retry prompt too (it describes the wiki-in-play, not the response), so the
-   retry prompt also ends with the note, exactly once [DONE: #67]. A
-   **gateway-failure** retry (rule 7g, DONE: #88) is the exception to that
-   shape: attempt 2 throws away the attempt-1 message list, rebuilds the base
-   from the raw conversation at the same `compact_messages` cap, and appends
-   one user message = mode prefix, the pinned ceiling corrective,
-   `REPORT_CONTRACT`, then the size note last (none in the wiki-repair mode) —
-   the ceiling corrective labels the failure and re-states the ask instead of
-   inheriting attempt 1's appended user message. There is exactly one cap
-   (`SHAPE_TOOL_KEEP`; #97 retired `SHAPE_TOOL_KEEP_RETRY`, because attempt 1
-   already carries the retry's 500-character payload), so the rebuild no
-   longer shrinks anything. Non-gateway failures keep the append-only retry
-   above. Two failures → `None` — and the tail's `None` leg
-   warns, notifies (FAILURE), and minimal-writes (rule 33) [DONE: #66]. Every
-   attempt-failure log line carries the attempt's elapsed seconds, since
-   #88 its input/output token counts (`in I out O tokens`, `?` when there is
-   no raw response), and since #97 the completion bound it ran under
-   (`bound B tokens`) — so a tail is comparable across image versions — and an
-   exception's reason passes `classify_exception` (rule 7f) [DONE: #66]
-   [DONE: #88] [DONE: #97]. A
-   parsed result whose
-   `updated_wiki` is empty is equally a failed attempt
-   (`reporting-notifications.md` rule 7b): its corrective message names the
-   empty wiki and demands the full content, repeating rule 5's *narrowed*
-   copy-verbatim ask (unchanged sections copied, patrol-history prose never
-   carried forward) [DONE: #85]; a still-empty retry returns the
-   report — the caller delivers its findings and warns. Across failure
-   compositions the pass returns the last result that parsed — a wiki-less
-   report included — and `None` only when no attempt parsed (rule 7b)
-   [DONE: #51]. The pass invokes the structured output with
-   `include_raw=True`, so an unparsed result is observed alongside its raw
-   response — and the failure reason is classified from it:
-   `empty result (truncated at max_tokens)` vs `empty result (no tool call)`, by the pure `classify_empty_result` (rule 7c); exceptions and
-   structured-output parsing errors keep their own message as the reason
-   [DONE: #63]. The same raw response qualifies the empty-wiki reason: a parsed
-   report with an empty `updated_wiki` whose attempt reached its completion
-   bound logs `empty wiki (truncated at max_tokens)` instead of `empty wiki`,
-   built once by the pure `empty_wiki_reason` over the shared
-   `hit_completion_bound` predicate (rule 7h) — one construction site for all
-   three modes, and no outcome moves [DONE: #106].
+1. Report mode makes the head call first: `model.with_structured_output(
+   ReportHead, method="function_calling", include_raw=True)` — findings +
+   notifications only; the repair modes (rules 7a/7d) make no head call
+   (their findings are already known). A head that fails both attempts ends
+   the pass with `None` — the tail's `None` leg warns, notifies (FAILURE),
+   and minimal-writes (rule 33) [DONE: #66]. Since #137 the pass emits
+   chunked (rule 6a): the head call plus the wiki-chunk calls below are one
+   sequence, each call inside the per-call bounds [DONE: #137].
+2. The wiki-chunk calls (every mode): `WikiChunk` — one `content` field per
+   call — over the pure `plan_wiki_chunks` section plan measured from the
+   wiki in play (the on-disk wiki in report mode, the rejected wiki in
+   rule-7a mode, the old wiki in rule-7d mode), at most `REPORT_WIKI_CHUNKS`
+   calls at `REPORT_CHUNK_CHARS` measured characters. Every call's prompt =
+   compacted conversation (`compact_messages`, rule 7e [DONE: #66]) + user
+   message (the call's framing + `REPORT_CONTRACT`); the framing names the
+   call's designated sections by canonical name and states the pinned clause
+   about the rest, the first chunk also returns everything before the first
+   designated section (frontmatter block, level-1 heading, opening prose),
+   and report mode's chunk prompts carry the head's findings. Since #137 the
+   rule-29a size note rides the wiki-chunk calls' final user message, last
+   — after the contract on the first attempt, after the corrective on a
+   retry, a blank line between — the head call carries no note [DONE: #137]
+   (before #137 every invocation carried the note [DONE: #67]; the
+   wiki-repair mode still appends none). The report-mode prefix differs by
+   `budget_cut`: "completed and wrote its final summary" vs "CUT OFF …
+   commands marked 'not executed' never ran. Report only on what was
+   actually observed."
+3. Each call keeps the per-call machinery of rules 7/7b/7c/7f/7g/7h (rule 7j
+   [DONE: #137]): one internal retry, the reason classification, the
+   labeled attempt-failure log line (`report head` / `wiki chunk k`, with
+   ` (repair)` / ` (wiki repair)` suffixes in the repair modes), and the
+   ceiling-aware gateway retry. On exception or an unparsed result: append
+   "That was not a valid PatrolReport. Produce it now." and retry once. A
+   parsed chunk with empty `content` is the rule-7b family: its corrective
+   names the empty chunk and demands the designated sections, and the
+   reason gains the bound-truncation qualifier through `empty_wiki_reason`
+   (rule 7h) [DONE: #106]; a parsed chunk with `chunk_section_errors`
+   failures is equally a failed attempt, its reason `invalid wiki chunk`
+   plus the errors. A chunk sequence that never completes arrives at the
+   caller as an empty `updated_wiki` — in report mode the head's findings
+   and notifications still return with it, and the warning and wiki-repair
+   net behind it are unchanged; a half-assembled wiki is never written
+   [DONE: #51] [DONE: #137]. A **gateway-failure** retry (rule 7g,
+   DONE: #88) is the exception to the append-only shape: attempt 2 throws
+   away the attempt-1 message list, rebuilds the base from the raw
+   conversation at the same `compact_messages` cap, and appends one user
+   message = the call's framing, the pinned ceiling corrective,
+   `REPORT_CONTRACT`, then the size note last where the call carries one —
+   the ceiling corrective labels the failure and re-states the ask instead
+   of inheriting attempt 1's appended user message. There is exactly one
+   cap (`SHAPE_TOOL_KEEP`; #97 retired `SHAPE_TOOL_KEEP_RETRY`, because
+   attempt 1 already carries the retry's 500-character payload), so the
+   rebuild no longer shrinks anything. Non-gateway failures keep the
+   append-only retry above. Every attempt-failure log line carries the
+   attempt's elapsed seconds, since #88 its input/output token counts
+   (`in I out O tokens`, `?` when there is no raw response), and since #97
+   the completion bound it ran under (`bound B tokens`) — so a tail is
+   comparable across image versions — and an exception's reason passes
+   `classify_exception` (rule 7f) [DONE: #66] [DONE: #88] [DONE: #97]. The
+   pass invokes the structured output with `include_raw=True`, so an
+   unparsed result is observed alongside its raw response — and the failure
+   reason is classified from it: `empty result (truncated at max_tokens)`
+   vs `empty result (no tool call)`, by the pure `classify_empty_result`
+   (rule 7c); exceptions and structured-output parsing errors keep their
+   own message as the reason [DONE: #63]. The rule-8c budget [DONE: #137]
+   governs the report pass's whole sequence: after each call its
+   `usage_metadata` `output_tokens` (reasoning included) are added to the
+   spend; before each call the spend is checked — at or above
+   `REPORT_PATROL_TOKENS` the pass makes no further calls, returns the
+   head's findings with an empty `updated_wiki`, and prints the budget-stop
+   stderr line; at pass end one spend line prints in every outcome, failure
+   included.
 4. `report_fields` normalizes (pydantic → `model_dump`; dict → `.get()` with falsy
    notifications filtered).
 5. Wiki gate (#5): a non-empty `updated_wiki` is checked by `validate_wiki`
@@ -117,8 +142,11 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
    `shape_report` re-invoked with `repair=(rejected_wiki, errors)`, whose user
    message states the wiki failed validation and carries the errors + rejected
    wiki (plus the rejected wiki's budget warning when it is over the soft
-   budget [DONE: #40]). The repaired report replaces the first wholesale when its wiki
-   validates; otherwise the old wiki stands, a warning logs, and the first
+   budget [DONE: #40]). Since #137 the repaired WIKI replaces the first
+   report's wiki when it validates — the repair call re-emits no findings or
+   notifications, and the first report's still deliver (rule 7a's amendment,
+   rule 19's guarantee unchanged in effect) [DONE: #137]; otherwise the old
+   wiki stands, a warning logs, and the first
    report's findings/notifications deliver. An empty `updated_wiki` — by then a
    twice-failed attempt, already retried in step 3 — reaches no write and logs
    the empty-wiki warning [DONE: #51] [DONE: #60 — the tail then runs the
@@ -202,13 +230,16 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
   generation hits the gateway's ~900 s wall clock at ~902 s; DONE: #97 —
   lowered again to 24000 while the first attempt takes the retry's cheap
   shape; DONE: #101 — retuned to 28000 after the first attempt exhausted
-  24000 with the gateway window far from binding].
+  24000 with the gateway window far from binding]. Since #137 the reporting
+  bound applies per call of the chunked pass (rule 8a's amendment), and
+  `REPORT_PATROL_TOKENS` (60000) bounds the report pass's whole sequence
+  (rule 8c) [DONE: #137].
 
 ## Integration Points
 
 | Consumer | Provider | Mechanism |
 |---|---|---|
-| `shape_report` | langchain `with_structured_output` | function-calling schema binding to `PatrolReport` |
+| `shape_report` | langchain `with_structured_output` | function-calling schema binding to `ReportHead` / `WikiChunk` (the chunked pass, rule 6a) [DONE: #137] |
 | `run_patrol` | `shape_report` | message history + `budget_cut` flag |
 | `run_patrol` | `filter_state_change_notifications`, `digest_notifications`, `stamp_last_notified`, `carry_last_notified` | proposed notifications + old/new wikis → delivered messages + per-entry notify clock (rules 4a–4d) [DONE: #35]; the carry restores the old on-disk clock onto every shared entry before the stamp (#93) |
 | `notify` | apprise | `Apprise` instance per invocation, one `notify` per message, `notify_type` from `report_notify_type` (rules 10a–10c) [DONE: #9] |
@@ -280,5 +311,9 @@ report is delivered. The behavioral contract is in `what/reporting-notifications
   passed to `shape_report` as `current_wiki`; the validation-repair mode
   uses its `rejected_wiki` argument; the wiki-repair mode appends none
   (its ask is a minimal merge — which drops patrol-history prose rather
-  than preserving it, rule 7d's #85 amendment). Rejected process-side prose
+  than preserving it, rule 7d's #85 amendment). Since #137 the note rides
+  the wiki-chunk calls only (rule 6a): the head call carries none, and
+  every chunk call's final user message ends with it — a chunk call's
+  corrective retries included, exactly once per prompt [DONE: #137].
+  Rejected process-side prose
   compaction is ADR 0025 [DONE: #67].
