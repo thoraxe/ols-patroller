@@ -333,7 +333,27 @@ under current policy (clean implementation review + `implementation-complete`):
   the flat-pull no-fixture message), plus the #138 wiring legs in
   `test_patrol_deepagents.py` (the middleware shaping the model-facing request
   while the reporting pass keeps the whole conversation, the off-below-trigger
-  guard, the whole-conversation trigger count, and the strict `>` boundary).
+  guard, the whole-conversation trigger count, and the strict `>` boundary);
+  and `tests/test_chunked_reporting.py` covers the chunked reporting-pass
+  contract (#137, ADR 0045: the `REPORT_PATROL_TOKENS`/`REPORT_CHUNK_CHARS`/
+  `REPORT_WIKI_CHUNKS` constants and their four inequality guards, the
+  `ReportHead`/`WikiChunk` model-facing schemas, the `plan_wiki_chunks`/
+  `assemble_wiki`/`chunk_section_errors` matrices — seed and empty wikis plan
+  one group, greedy canonical packing, a section never split, max-chunks
+  overflow, fence-aware gating — and the `shape_report` head-then-chunk wiring:
+  the verbatim framing clause, the head's findings on the chunk prompts, the
+  size note on the chunk calls only, the per-call labels with repair suffixes,
+  the empty- and invalid-chunk retries, the head double-failure returning
+  `None`, and the rule-8c budget stop and spend line), plus the #137 flips in
+  `test_empty_report.py` (the chunked classification matrix, the per-call
+  labels, the truncated-empty-chunk qualifier in every mode, the repair and
+  wiki-repair chunk prompts carrying their wiki in play's designated
+  sections), `test_shape_input.py` (per-call compaction and ceiling retries,
+  the size note riding the chunk calls), `test_wiki_budget.py` (the size note
+  on the chunk calls, the head carrying none), and `test_patrol_deepagents.py`
+  (the endpoint serving the two schemas, the head-then-chunk request counts,
+  and the repair pass no longer re-emitting findings — the first report's
+  deliver).
 - `wiki/` (the wiki directory: `cluster-wiki.md` + its git repo) is a runtime
   artifact (gitignored) — never commit it.
 - Roadmap: GitHub issues + milestones, not documents. Spec files mark planned

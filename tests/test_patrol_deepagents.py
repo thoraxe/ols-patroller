@@ -15,8 +15,9 @@ Covers (safety-model.md rules 6b-6c, wiki-memory.md rules 4f and 15-19):
   as invalid tools listing that surface
 - guard refusals (mutation verb, Secret access) reaching the model as REFUSED
   tool results it can recover from
-- natural termination AND budget cut both flowing through the same shape pass
-  (reporting request binds only PatrolReport, forced tool choice, report
+- natural termination AND budget cut both flowing through the same chunked
+  shape pass (#137: a ReportHead call then WikiChunk calls, both forced
+  tool choice, report
   contract present, completion vs cut-off prefix); budget-cut conversations
   mark never-executed commands
 - wiki wiring deferred from #3: repo ensured at startup via main(), one commit
@@ -146,12 +147,19 @@ class ScriptedEndpoint:
     Agent-loop requests are answered from a scripted list of assistant turns;
     when the list runs out, `on_empty` decides ("summary" = plain final text,
     "toolcall" = keep calling kubectl_readonly forever, driving the budget cut).
-    A request that forces tool_choice on PatrolReport is the shape pass: it is
-    answered with the scripted report tool call ("ok") or with unusable plain
-    text ("fail" — exercises the retry-then-give-up contract). `reports` (a
-    list) serves sequential shape requests in order — report first, then the
-    #5 repair pass — so a patrol can be scripted to emit an invalid wiki and
-    then a corrected one. Every request body is recorded in `requests`.
+    A request that forces tool_choice on `ReportHead` or `WikiChunk` is the
+    chunked shape pass (#137, reporting-notifications.md rule 6a): the head
+    call is answered with the current scripted report's findings and
+    notifications; each wiki-chunk call is answered with the current scripted
+    report's `updated_wiki` as its `content` and then advances to the next
+    scripted report (clamped to the last) — every e2e wiki is small, so one
+    pass invocation is exactly one head plus one chunk call, and a chunk
+    retry or a repair pass simply consumes the next scripted report.
+    `report_mode="fail"` answers any shape call with unusable plain text
+    ("fail" — exercises the retry-then-give-up contract). `reports` (a list)
+    serves the chunk calls in order — report first, then the #5 repair pass
+    — so a patrol can be scripted to emit an invalid wiki and then a
+    corrected one. Every request body is recorded in `requests`.
 
     `agent_error=(status, count)` answers the first `count` agent-loop requests
     with that HTTP error status instead (the shape pass is unaffected) — the
@@ -167,7 +175,7 @@ class ScriptedEndpoint:
         self.reports = list(reports) if reports is not None else None
         self.prompt_tokens = prompt_tokens  # #10: fake per-turn input-token usage
         self.agent_error = agent_error      # #119: (status, remaining)
-        self._shape_seen = 0
+        self._chunk_idx = 0                 # #137: the served chunk's report
         self.requests: list[dict] = []
 
     # -- wire plumbing -----------------------------------------------------
@@ -175,16 +183,23 @@ class ScriptedEndpoint:
         body = json.loads(request.content)
         self.requests.append(body)
         choice = body.get("tool_choice")
-        if isinstance(choice, dict) and choice.get("function", {}).get("name") == "PatrolReport":
-            self._shape_seen += 1
+        forced = (choice.get("function", {}).get("name")
+                  if isinstance(choice, dict) else None)
+        if forced in ("ReportHead", "WikiChunk"):   # the chunked shape pass
             if self.report_mode == "fail":
                 msg = _assistant_text("I would rather not produce a report.")
             else:
-                if self.reports is not None:
-                    served = self.reports[min(self._shape_seen - 1, len(self.reports) - 1)]
+                seq = self.reports if self.reports is not None else [self.report]
+                served = seq[min(self._chunk_idx, len(seq) - 1)]
+                if forced == "ReportHead":
+                    payload = {"findings": served["findings"],
+                               "notifications": served["notifications"]}
+                    msg = _assistant_tool_call("ReportHead", payload, "call_head")
                 else:
-                    served = self.report
-                msg = _assistant_tool_call("PatrolReport", served, "call_report")
+                    msg = _assistant_tool_call(
+                        "WikiChunk", {"content": served["updated_wiki"]},
+                        "call_chunk")
+                    self._chunk_idx += 1   # a served chunk consumes its report
             return self._completion(msg, "tool_calls" if self.report_mode != "fail" else "stop",
                                     stream=bool(body.get("stream")))
         if self.agent_error is not None and self.agent_error[1] > 0:
@@ -254,10 +269,12 @@ class ScriptedEndpoint:
 
     @property
     def shape_requests(self):
-        """Chat requests from the shape pass (PatrolReport forced)."""
+        """Chat requests from the chunked shape pass (ReportHead or WikiChunk
+        forced) — the head call first, then the chunk calls."""
         return [r for r in self.requests
                 if isinstance(r.get("tool_choice"), dict)
-                and r["tool_choice"].get("function", {}).get("name") == "PatrolReport"]
+                and r["tool_choice"].get("function", {}).get("name")
+                in ("ReportHead", "WikiChunk")]
 
     @staticmethod
     def tool_results(request) -> str:
@@ -490,17 +507,21 @@ def test_natural_termination_full_patrol(tmp_path, monkeypatch, capsys):
     assert "task is not a valid tool" in seen
     assert "read_file" in seen and "kubectl_readonly" in seen
 
-    # the shape pass: one request, PatrolReport only, forced choice, contract
-    # text, completion prefix, and the patrol's plain summary in the history
+    # the chunked shape pass (#137): the head call first (ReportHead only,
+    # forced choice, contract text, completion prefix, and the patrol's plain
+    # summary in the history), then the wiki-chunk call (WikiChunk only)
     shapes = endpoint.shape_requests
-    assert len(shapes) == 1, f"expected exactly one shape-pass request, got {len(shapes)}"
-    s = shapes[0]
-    assert [t["function"]["name"] for t in s["tools"]] == ["PatrolReport"]
-    assert s["tool_choice"] == {"type": "function", "function": {"name": "PatrolReport"}}
-    prompt = endpoint.last_user_prompt(s)
+    assert len(shapes) == 2, f"expected head + chunk shape-pass requests, got {len(shapes)}"
+    head, chunk = shapes
+    assert [t["function"]["name"] for t in head["tools"]] == ["ReportHead"]
+    assert head["tool_choice"] == {"type": "function", "function": {"name": "ReportHead"}}
+    assert [t["function"]["name"] for t in chunk["tools"]] == ["WikiChunk"]
+    assert chunk["tool_choice"] == {"type": "function", "function": {"name": "WikiChunk"}}
+    prompt = endpoint.last_user_prompt(head)
     assert "Produce the final PatrolReport" in prompt          # report contract
     assert "completed and wrote its final summary" in prompt   # completion prefix
-    assert "PATROL FINAL SUMMARY" in endpoint.conversation_text(s)  # summary fed to the pass
+    assert "PATROL FINAL SUMMARY" in endpoint.conversation_text(head)  # summary fed to the pass
+    assert "Produce the final PatrolReport" in endpoint.last_user_prompt(chunk)
 
     # delivery: findings + notification printed
     out = capsys.readouterr().out
@@ -523,9 +544,9 @@ def test_budget_cut_flows_through_same_shape_pass(tmp_path, monkeypatch, capsys)
 
     # same shape pass, cut-off prefix, dangling tool calls marked not-executed
     shapes = endpoint.shape_requests
-    assert len(shapes) == 1
+    assert len(shapes) == 2                      # the head call, then the chunk
     s = shapes[0]
-    assert [t["function"]["name"] for t in s["tools"]] == ["PatrolReport"]
+    assert [t["function"]["name"] for t in s["tools"]] == ["ReportHead"]
     prompt = endpoint.last_user_prompt(s)
     assert "Produce the final PatrolReport" in prompt
     assert "CUT OFF" in prompt and "not executed" in prompt
@@ -590,7 +611,7 @@ def test_token_soft_stop_ends_exploration_like_a_budget_cut(tmp_path, monkeypatc
 
     # the same shape pass ran (budget-cut prefix, closed tool calls)
     shapes = endpoint.shape_requests
-    assert len(shapes) == 1
+    assert len(shapes) == 2                      # the head call, then the chunk
     s = shapes[0]
     assert "CUT OFF" in endpoint.last_user_prompt(s)
     assert "step budget exhausted; command not executed." in endpoint.tool_results(s)
@@ -750,7 +771,8 @@ def test_exploration_exception_notifies_and_the_loop_continues(tmp_path, monkeyp
     assert "continuing loop" in captured.err
     assert len(runs) == 2                     # the loop continued
     assert commit_count(wiki.parent) == 1     # only the healthy patrol wrote
-    assert len(endpoint.shape_requests) == 1  # the failed patrol never reported
+    assert len(endpoint.shape_requests) == 2  # the failed patrol never reported
+                                                # (the healthy patrol's head + chunk)
 
 
 def test_pre_report_failure_reraises_and_writes_nothing_in_once_mode(
@@ -1080,10 +1102,11 @@ def test_fleet_two_spokes_one_remote_path(tmp_path, monkeypatch):
 
 def test_invalid_wiki_triggers_one_repair_pass(tmp_path, monkeypatch, capsys):
     """A report whose updated_wiki fails skeleton validation gets exactly one
-    repair pass — a second shape request carrying the validation errors and
-    the rejected wiki — and the repaired report is the final one: its wiki is
-    written (stamped) and its findings/notifications are delivered, not the
-    first report's."""
+    repair pass — a chunked re-invocation carrying the validation errors and
+    the rejected wiki's sections — and the repaired wiki is the final one:
+    it is written (stamped), while the first report's findings and
+    notifications still deliver (#137: the repair call no longer re-emits
+    them — the process carries the first report's forward)."""
     wiki = tmp_path / "wiki" / "cluster-wiki.md"
     rejected = wiki_text("REJECTED-WIKI-MARKER").replace(
         "patrol_count: 9\n", "patrol_count: 9\nbogus_key: 1\n")
@@ -1097,23 +1120,24 @@ def test_invalid_wiki_triggers_one_repair_pass(tmp_path, monkeypatch, capsys):
                                          repaired])
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    # exactly two shape requests: the report, then the single repair pass
+    # head + chunk for the report, then one chunk call for the repair pass
     shapes = endpoint.shape_requests
-    assert len(shapes) == 2, f"expected report + repair, got {len(shapes)}"
-    repair_text = endpoint.conversation_text(shapes[1])
+    assert len(shapes) == 3, f"expected head + chunk + repair, got {len(shapes)}"
+    repair_text = endpoint.conversation_text(shapes[2])
     assert "Produce the final PatrolReport" in repair_text  # a shape-pass call
     assert "bogus_key" in repair_text                       # the validation errors
     assert "REJECTED-WIKI-MARKER" in repair_text            # the rejected wiki
 
-    # the repaired report won: its wiki on disk (stamped), its findings delivered
+    # the repaired wiki won; the FIRST report's findings and notifications
+    # deliver (#137: the repair call no longer re-emits them)
     assert "repaired marker" in wiki.read_text(encoding="utf-8")
     fm = frontmatter(wiki.read_text(encoding="utf-8"))
     assert fm["patrol_count"] == 1 and fm["cluster_id"] == "e2e-cluster"
     out = capsys.readouterr().out
-    assert "repaired finding" in out
-    assert "🔔 NOTIFY: repaired notification" in out
-    assert "[warn] worker-1 NotReady for 40d" not in out  # wholesale replacement
-    assert "🔔 NOTIFY: worker-1 has been NotReady" not in out
+    assert "[warn] worker-1 NotReady for 40d" in out
+    assert "🔔 NOTIFY: worker-1 has been NotReady for 40 days" in out
+    assert "repaired finding" not in out          # never re-emitted (#137)
+    assert "repaired notification" not in out
     assert commit_count(wiki.parent) == 1
 
 
@@ -1131,10 +1155,10 @@ def test_missing_recheck_triggers_one_repair_pass(tmp_path, monkeypatch, capsys)
                                               updated_wiki=wiki_text("repaired marker"))])
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    # exactly two shape requests: the report, then the single repair pass
+    # head + chunk for the report, then one chunk call for the repair pass
     shapes = endpoint.shape_requests
-    assert len(shapes) == 2, f"expected report + repair, got {len(shapes)}"
-    repair_text = endpoint.conversation_text(shapes[1])
+    assert len(shapes) == 3, f"expected head + chunk + repair, got {len(shapes)}"
+    repair_text = endpoint.conversation_text(shapes[2])
     assert "recheck" in repair_text            # the recheck validation error
     assert "REJECTED-WIKI-MARKER" in repair_text  # the rejected wiki
 
@@ -1161,7 +1185,7 @@ def test_twice_invalid_wiki_keeps_old_wiki(tmp_path, monkeypatch, capsys):
                                          dict(REPORT, updated_wiki=rejected)])
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    assert len(endpoint.shape_requests) == 2   # report + the one repair pass
+    assert len(endpoint.shape_requests) == 3   # head + chunk + the one repair pass
     assert wiki.read_text(encoding="utf-8") == old_wiki        # byte-for-byte
     assert commit_count(wiki_dir) == 0         # startup-ensured repo, no commits
 
@@ -1498,12 +1522,13 @@ def test_shape_pass_prompt_carries_the_wiki_size_feedback(tmp_path, monkeypatch,
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
     shapes = endpoint.shape_requests
-    assert len(shapes) == 1, f"expected exactly one shape-pass request, got {len(shapes)}"
-    prompt = endpoint.last_user_prompt(shapes[0])
+    assert len(shapes) == 2, f"expected head + chunk shape-pass requests, got {len(shapes)}"
+    prompt = endpoint.last_user_prompt(shapes[1])   # the chunk call carries the note
     note = patrol.wiki_size_note(on_disk)
     assert note and prompt.endswith("\n\n" + note)
     assert f"{len(on_disk)} characters" in prompt
     assert "OVER budget" in prompt and "Prune at least" in prompt
+    assert "Current wiki size:" not in endpoint.last_user_prompt(shapes[0])
     capsys.readouterr()
 
 
@@ -1548,8 +1573,8 @@ def test_repair_prompt_carries_the_budget_warning(tmp_path, monkeypatch, capsys)
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
     shapes = endpoint.shape_requests
-    assert len(shapes) == 2, f"expected report + repair, got {len(shapes)}"
-    repair_text = endpoint.conversation_text(shapes[1])
+    assert len(shapes) == 3, f"expected head + chunk + repair, got {len(shapes)}"
+    repair_text = endpoint.conversation_text(shapes[2])
     assert "bogus_key" in repair_text        # the structural errors
     assert "length budget" in repair_text     # the budget warning rides along
     assert "summarize" in repair_text
@@ -1670,7 +1695,7 @@ def test_repair_reuses_the_shape_pass_model(tmp_path, monkeypatch, capsys):
 
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
                    model_factory=recording_model)
-    assert len(endpoint.shape_requests) == 2      # the repair pass ran
+    assert len(endpoint.shape_requests) == 3      # head + chunk + the repair pass
     assert bounds == [patrol.REQUEST_TIMEOUT, patrol.REPORT_TIMEOUT]
     assert "repaired marker" in wiki.read_text(encoding="utf-8")
 
@@ -1711,22 +1736,24 @@ EMPTY_WIKI_REPORT = {
 
 
 def test_empty_wiki_report_retries_and_recovers(tmp_path, monkeypatch, capsys):
-    """#51 rule 7b wiring: a valid-but-wiki-less report is a failed attempt —
-    one retry whose corrective message names the empty updated_wiki; the
-    retry's report replaces the first wholesale (its findings, its wiki)."""
+    """#51 rule 7b wiring, chunked (#137): a chunk call whose content is
+    empty is a failed attempt — one retry whose corrective message names
+    the empty chunk; the retry's wiki is assembled onto the head's findings
+    (the head's findings are the patrol's findings — the retry only
+    supplies the wiki)."""
     endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1],
                                 reports=[EMPTY_WIKI_REPORT, REPORT])
     wiki = tmp_path / "wiki" / "cluster-wiki.md"
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
     shapes = endpoint.shape_requests
-    assert len(shapes) == 2, f"expected report + empty-wiki retry, got {len(shapes)}"
-    corrective = endpoint.last_user_prompt(shapes[1])
+    assert len(shapes) == 3, (f"expected head + chunk + empty-chunk retry, "
+                              f"got {len(shapes)}")
+    corrective = endpoint.last_user_prompt(shapes[2])
     assert "updated_wiki" in corrective and "empty" in corrective.lower()
 
     out = capsys.readouterr().out
-    assert "worker-1 NotReady" in out            # the retry's findings deliver
-    assert "control-plane operators degraded" not in out  # first report replaced
+    assert "control-plane operators degraded" in out   # the head's findings deliver
     assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")  # the retry's wiki was written
     assert commit_count(wiki.parent) == 1
 
@@ -1743,8 +1770,8 @@ def test_still_empty_wiki_warns_and_preserves_findings(tmp_path, monkeypatch, ca
     wiki = tmp_path / "wiki" / "cluster-wiki.md"
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    # report + empty-wiki retry + wiki-repair pass + its empty-wiki retry
-    assert len(endpoint.shape_requests) == 4
+    # head + empty chunk + its retry + wiki-repair chunk + its empty retry
+    assert len(endpoint.shape_requests) == 5
     captured = capsys.readouterr()
     assert "control-plane operators degraded" in captured.out   # findings deliver
     assert "🔔 NOTIFY: control-plane operators degraded" in captured.out
@@ -1773,7 +1800,7 @@ def test_repair_that_stays_wiki_less_falls_to_keep_old_wiki(tmp_path, monkeypatc
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
     shapes = endpoint.shape_requests
-    assert len(shapes) == 3  # report + repair + the repair's empty-wiki retry
+    assert len(shapes) == 4  # head + chunk + repair chunk + its empty retry
     captured = capsys.readouterr()
     assert "worker-1 NotReady" in captured.out    # the FIRST report's findings
     assert "control-plane operators degraded" not in captured.out
@@ -1809,9 +1836,9 @@ def test_still_empty_runs_the_wiki_repair_pass(tmp_path, monkeypatch, capsys):
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
     shapes = endpoint.shape_requests
-    assert len(shapes) == 3, (f"expected report + retry + wiki-repair pass, "
-                              f"got {len(shapes)}")
-    prompt = endpoint.last_user_prompt(shapes[2])
+    assert len(shapes) == 4, (f"expected head + chunk + retry + wiki-repair "
+                              f"pass, got {len(shapes)}")
+    prompt = endpoint.last_user_prompt(shapes[3])
     # the old wiki (the seed — no file on disk) rides verbatim (rule 30)
     assert "No patrols have run yet." in prompt
     # the observed report's findings ride (rule 30)
@@ -1844,8 +1871,8 @@ def test_wiki_repair_failure_minimal_writes_the_old_wiki(tmp_path, monkeypatch, 
                                 reports=[EMPTY_WIKI_REPORT] * 4)
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    # report + empty-wiki retry + wiki-repair pass + its empty-wiki retry
-    assert len(endpoint.shape_requests) == 4
+    # head + empty chunk + its retry + wiki-repair chunk + its empty retry
+    assert len(endpoint.shape_requests) == 5
     captured = capsys.readouterr()
     assert "control-plane operators degraded" in captured.out  # findings deliver
     assert "minimal write" in captured.out                      # rule 32's line
@@ -1887,7 +1914,7 @@ def test_minimal_write_on_a_fresh_deployment_writes_the_stamped_seed(
     wiki = tmp_path / "wiki" / "cluster-wiki.md"
     run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
 
-    assert len(endpoint.shape_requests) == 4
+    assert len(endpoint.shape_requests) == 5
     captured = capsys.readouterr()
     assert "minimal write" in captured.out
     assert wiki.exists(), "the stamped seed must be written (rule 31)"
@@ -2297,7 +2324,7 @@ def test_conversation_compaction_shapes_the_model_request_not_the_report(
     # the reporting pass carries the whole conversation: no exploration
     # compaction marker, all three results, and the untouched non-tool text
     shapes = endpoint.shape_requests
-    assert len(shapes) == 1
+    assert len(shapes) == 2                      # the head call, then the chunk
     assert len(_tool_messages(shapes[0])) == 3
     report_payload = endpoint.tool_results(shapes[0])
     assert "compacted by the patroller" not in report_payload
