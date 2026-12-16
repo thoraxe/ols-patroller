@@ -7,7 +7,7 @@ gotchas an agent must know before touching this code.
 
 | Symbol | Responsibility |
 |---|---|
-| `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 28000 per shape call since #137) [DONE: #49; split + retunes: #63, #88, #97, #101; per-call + the 60000 patrol budget: #137 — detail below] |
+| `make_model` | `ChatOpenAI` (any OpenAI-compatible endpoint; temp 0.3; `timeout` and `max_tokens` parametrized per call shape — `REQUEST_TIMEOUT` 300 s / `REQUEST_MAX_TOKENS` 16000 defaults, `REPORT_TIMEOUT` 900 s / `REPORT_MAX_TOKENS` 40000 per shape call since #137) [DONE: #49; split + retunes: #63, #88, #97, #101, #142; per-call + the patrol budget: #137, 60000 → 100000 by #142 — detail below] |
 | `_disable_default_subagent` | Registers a `HarnessProfile` disabling deepagents' general-purpose `task` subagent |
 | `make_kubectl_tool` | Wraps the guarded `kubectl_readonly` as the single langchain tool |
 | `conversation_tokens` | Rule 8c's approximate count: summed message character lengths ÷ 4, system prompt and tool-call arguments excluded [DONE: #138] |
@@ -21,10 +21,12 @@ gotchas an agent must know before touching this code.
   lowered the reporting bound 64000 → 32000 after a 64k generation hit the
   gateway's ~900 s wall clock; #97 lowered it again to 24000 with the cheap
   first attempt; #101 retuned it to 28000 after the first attempt exhausted
-  24000 with the gateway window far from binding); since #137 the reporting
+  24000 with the gateway window far from binding; #142 retuned it to 40000
+  after every failed chunk call of the #137 soak exhausted 28000 at
+  179–281 s — the token bound, not the clock); since #137 the reporting
   bound applies per call of the chunked pass (rule 8a's amendment), with
-  `REPORT_PATROL_TOKENS` (60000) bounding the report pass's whole sequence
-  (rule 8c) [DONE: #137].
+  `REPORT_PATROL_TOKENS` (100000 since #142; 60000 from #137) bounding the
+  report pass's whole sequence (rule 8c) [DONE: #137] [DONE: #142].
 
 ## Data Flow
 
@@ -134,8 +136,9 @@ shape pass over the accumulated message list.
   `make_model(timeout=REPORT_TIMEOUT, max_tokens=REPORT_MAX_TOKENS)` (the
   repair calls reuse the shape instance; since #137 the reporting bounds
   apply per call of the chunked pass — rule 8a's amendment — with
-  `REPORT_PATROL_TOKENS` (60000) bounding the report pass's whole
-  sequence, rule 8c [DONE: #137]). The e2e seam passes the bounds
+  `REPORT_PATROL_TOKENS` (100000 since #142; 60000 from #137) bounding the
+  report pass's whole
+  sequence, rule 8c [DONE: #137] [DONE: #142]). The e2e seam passes the bounds
   through — `ScriptedEndpoint.model` accepts (and ignores) the `timeout` and
   `max_tokens` kwargs. Real-run evidence: a 59-tool-call fresh-cluster patrol's
   reporting call timed out at 300 s on attempt 1 and succeeded on attempt
@@ -163,7 +166,14 @@ shape pass over the accumulated message list.
   ~230 s — so the bound retunes 24000 → 28000 (ADR 0036, DONE: #101):
   +4000 tokens of reasoning-variance headroom over the bound that was
   exhausted, still ~700–800 s at the ~35–40 output tok/s the #97 retry
-  measured on this payload shape, i.e. inside the gateway window. Nothing
+  measured on this payload shape, i.e. inside the gateway window. Soak
+  evidence (#142): the chunked pass then re-measured the rate at ~100
+  output tok/s — every failed chunk call exhausted 28000 at 179–281 s
+  while the wiki-repair calls that parsed finished at 15–23k out — so
+  the bound retunes to 40000 (~400 s at that rate, +12,000 of headroom;
+  ADR 0046, DONE: #142) and the patrol budget follows, 60000 → 100000
+  (the four patrols spent 66–83k against 60000 and the stop fired on 2
+  of 4). Nothing
   else in the wiring changes — the shape pass keeps the single
   `make_model(timeout=REPORT_TIMEOUT, max_tokens=REPORT_MAX_TOKENS)` call,
   the repair pass keeps reusing that instance, and the bounds stay

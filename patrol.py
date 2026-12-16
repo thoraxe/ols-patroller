@@ -145,13 +145,20 @@ REPORT_TIMEOUT  = 900  # seconds per structured reporting/repair call
 # token bound itself binding: attempt 1 exhausted 24000 completion tokens
 # (`out 24000`, `bound 24000`) at 289 s — nowhere near the clock — and returned
 # an empty wiki, while the retry still produced a valid report under that same
-# bound, so the overshoot is reasoning variance. 28000 buys 4000 tokens of
-# headroom over the bound that was actually exhausted, and is ~700–800 s at the
-# slow ~35–40 tok/s rate — inside the window, where 32000 would be ~800–914 s
-# and race it. The bound must never come back down to the starvation point
+# bound, so the overshoot is reasoning variance. 28000 bought 4000 tokens of
+# headroom over the bound that was actually exhausted, and was ~700–800 s at
+# the slow ~35–40 tok/s rate — inside the window, where 32000 would be
+# ~800–914 s and race it. #142 then re-measured on the chunked payload shape
+# (#137 deployed, glm-5-3): every failed chunk call read `out 28000 tokens,
+# bound 28000 tokens` at 179–281 s — the token bound, not the clock — while
+# the wiki-repair calls that parsed finished at 15–23k out, so the chunk
+# calls need more than 28000. The retune is 28000 → 40000: +12,000 of
+# headroom, ~400 s at the ~100 output tok/s measured on the chunked shape
+# (ADR 0046; a value is set by the slowest rate measured on the payload the
+# bound governs). The bound must never come back down to the starvation point
 # (#63's ~20k observed completion).
 REQUEST_MAX_TOKENS = 16_000  # completion tokens per exploration turn
-REPORT_MAX_TOKENS  = 28_000  # completion tokens per structured reporting/repair call
+REPORT_MAX_TOKENS  = 40_000  # completion tokens per structured reporting/repair call
 # The chunked reporting pass (reporting-notifications.md rules 6a/7j/8c, #137;
 # ADR 0045). Hard-coded like the bounds above, not env-configurable: the
 # gateway caps ONE request near ~900 s, and on a reasoning model a single
@@ -159,13 +166,16 @@ REPORT_MAX_TOKENS  = 28_000  # completion tokens per structured reporting/repair
 # wiki — so the pass emits one report across a head call plus wiki-chunk
 # calls, each inside the per-call bounds, and REPORT_PATROL_TOKENS bounds
 # the whole sequence's completion spend per patrol (2 x REPORT_MAX_TOKENS
-# <= 60000 <= 4 x REPORT_MAX_TOKENS: two full-bound calls fit, and the pass
-# stays inside its 2-4-call window). The chunk bounds size the section
+# <= 100000 <= 4 x REPORT_MAX_TOKENS: two full-bound calls fit, and the pass
+# stays inside its 2-4-call window). #142 retunes the budget 60000 → 100000:
+# the four post-#137 patrols spent 66–83k each against 60000 and the budget
+# stop fired on 2 of 4, cutting the chunk sequence short (ADR 0046). The
+# chunk bounds size the section
 # plan: REPORT_CHUNK_CHARS < WIKI_CHAR_BUDGET (a chunk never asks for a
 # whole budget-sized wiki) and 2 x REPORT_CHUNK_CHARS >= WIKI_CHAR_BUDGET
 # (a budget-sized wiki plans near two chunks). Retuning any of them is a
 # spec change, not a config knob.
-REPORT_PATROL_TOKENS = 60_000  # completion tokens per patrol across the report pass
+REPORT_PATROL_TOKENS = 100_000  # completion tokens per patrol across the report pass
 REPORT_CHUNK_CHARS   = 10_000  # measured characters a chunk's sections target
 REPORT_WIKI_CHUNKS   = 3       # max wiki-chunk calls per pass invocation
 OUT_CAP    = 15_000  # max chars of tool output fed back to the model
@@ -2011,7 +2021,7 @@ async def shape_report(model: ChatOpenAI, messages: list, budget_cut: bool,
     re-demanding the wiki, never by asking for brevity.
 
     The per-patrol completion budget (rule 8c, #137) governs the report
-    pass only: REPORT_PATROL_TOKENS (60000) completion tokens across its
+    pass only: REPORT_PATROL_TOKENS (100000) completion tokens across its
     head and wiki-chunk calls and their retries. After each call the pass
     adds the call's `usage_metadata` `output_tokens` (reasoning included; a
     call with no count adds zero); before each call it checks the spend —

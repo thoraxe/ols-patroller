@@ -216,12 +216,12 @@ the conversation-growth bounds `COMPACT_TRIGGER_TOKENS` = 16,000,
 the prompt's soft turn target `SOFT_TARGET_TURNS` = 20, decoupled from the hard
 `max_steps` budget (`patrol-engine.md` rule 8a) [DONE: #10]; model temperature 0.3, completion-token bounds —
 `REQUEST_MAX_TOKENS` 16000 per exploration turn, `REPORT_MAX_TOKENS` 40000
-per structured reporting/repair call [PLANNED: #142 — was 28000]
+per structured reporting/repair call [DONE: #142 — was 28000]
 (`reporting-notifications.md` rule 8b) [DONE: #63 — was a flat
 `max_tokens` 16000; DONE: #88 lowers the reporting bound
 64000 → 32000; DONE: #97 lowers it 32000 → 24000; DONE: #101 retunes it
 24000 → 28000], the report pass's per-patrol completion budget
-`REPORT_PATROL_TOKENS` 100000 [PLANNED: #142 — was 60000] with chunk
+`REPORT_PATROL_TOKENS` 100000 [DONE: #142 — was 60000] with chunk
 bounds `REPORT_CHUNK_CHARS` 10000
 and `REPORT_WIKI_CHUNKS` 3 (`reporting-notifications.md` rule 8c)
 [DONE: #137], request
@@ -261,7 +261,7 @@ documents). Milestone shape:
 
 | Ticket | Summary |
 |---|---|
-| #142 | Retune the reporting bounds after the #137 soak (rules 8b/8c in `reporting-notifications.md`, ADR 0046): `REPORT_MAX_TOKENS` 28000 → **40000** (every failed chunk call exhausted 28000 at 179–281 s — the token bound, not the ~900 s clock; the window guard restated on the chunked payload's ~100 tok/s) and `REPORT_PATROL_TOKENS` 60000 → **100000** (the four patrols spent 66–83k; the stop fired on 2 of 4). Tracked in milestone v0.4.2 (patch) |
+| ~~#142~~ | ~~Retune the reporting bounds after the #137 soak (rules 8b/8c in `reporting-notifications.md`, ADR 0046): `REPORT_MAX_TOKENS` 28000 → **40000** (every failed chunk call exhausted 28000 at 179–281 s — the token bound, not the ~900 s clock; the window guard restated on the chunked payload's ~100 tok/s) and `REPORT_PATROL_TOKENS` 60000 → **100000** (the four patrols spent 66–83k; the stop fired on 2 of 4). Tracked in milestone v0.4.2 (patch)~~ |
 | ~~#137~~ | ~~Chunked reporting pass (rules 6a/7j/8c in `reporting-notifications.md`, ADR 0045): the pass emits a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with the per-patrol completion budget `REPORT_PATROL_TOKENS` 60000 joining the constant line. Tracked in milestone v0.4.2 (patch)~~ |
 | ~~#122~~ | ~~Optional remote cluster target (`kubectl-guard.md` rules 12a–12e, ADR 0041): `PATROL_API_SERVER` and `PATROL_API_TOKEN` build a private kubeconfig for every kubectl call. One process targets one cluster; no fleet read. Tracked in milestone v0.4.0~~ |
 | ~~#119~~ | ~~Pre-report failure notification (rules 5 and 15; `reporting-notifications.md` rule 7i, `wiki-memory.md` rule 33, ADR 0040). The patrol sends one FAILURE notification naming the error, then raises. Loop mode's catch-and-continue and `--once`'s nonzero exit do not change. The wiki does not change either: no write, no commit, no clock advance. Tracked in milestone v0.4.0~~ |

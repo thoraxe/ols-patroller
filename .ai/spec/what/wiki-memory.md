@@ -878,7 +878,7 @@ shape.
 The wiki is a **working set**, not a log [DONE: #40]: growth taxes every
 patrol — the wiki is injected whole into the prompt (rule 3) and re-emitted
 whole by the shape pass under its completion-token bound
-(`REPORT_MAX_TOKENS` 40000 [PLANNED: #142 — 28000 until #142],
+(`REPORT_MAX_TOKENS` 40000 [DONE: #142 — 28000 until #142],
 `reporting-notifications.md` rule 8b
 [DONE: #63; lowered 64000 → 32000 by #88 — DONE: #88; lowered
 32000 → 24000 by #97 — DONE: #97; retuned to 28000 by #101 —
@@ -1038,7 +1038,7 @@ load-bearing constraint of #5).
 29. **Soft length budget.** A whole-wiki character budget `WIKI_CHAR_BUDGET`
     (20,000 — roughly a third of the shape pass's completion-token output
     ceiling as it stood at #40's writing; the ceiling has since been
-    re-based to `REPORT_MAX_TOKENS` 40,000 [PLANNED: #142 — 28,000
+    re-based to `REPORT_MAX_TOKENS` 40,000 [DONE: #142 — 28,000
     until #142] for the shape pass
     (`reporting-notifications.md` rule 8b) [DONE: #63 raised it to 64,000;
     DONE: #88 lowers it to 32,000 — the gateway ceiling, not the output
@@ -1508,7 +1508,7 @@ write.
 
 | Ticket | Summary |
 |---|---|
-| #142 | The Working-Set Budget intro's and rule 29's `REPORT_MAX_TOKENS` restatements carry the #142 retune (28000 → 40000, `reporting-notifications.md` rule 8b, ADR 0046). Rationale numbers only — `WIKI_CHAR_BUDGET`, the keep budget, the size note, and `validate_wiki`'s never-judges-length are unchanged |
+| ~~#142~~ | ~~The Working-Set Budget intro's and rule 29's `REPORT_MAX_TOKENS` restatements carry the #142 retune (28000 → 40000, `reporting-notifications.md` rule 8b, ADR 0046). Rationale numbers only — `WIKI_CHAR_BUDGET`, the keep budget, the size note, and `validate_wiki`'s never-judges-length are unchanged~~ |
 | ~~#137~~ | ~~Chunked reporting pass (`reporting-notifications.md` rules 6a/7j/8c, ADR 0045): the repair passes here are chunked over their wiki in play (rules 18/30 amendments) and the size note rides the wiki-chunk calls only (rule 29a's amendment). The wiki half of the issue's interim mitigation — a wiki pruned under `WIKI_CHAR_BUDGET` — is rules 28–29 as they stand, unchanged~~ |
 | ~~#41~~ | ~~Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md`~~ |
 | ~~#117~~ | ~~Live-entry prose target~~ |

@@ -834,7 +834,7 @@ entry whose status and severity are unchanged is wiki-only.
     `empty wiki`, never a guess. Each signal stands alone: a `"length"`
     finish reason fires the qualifier even when the token count is missing.
     No new configuration surface: no env var, no CLI flag, no new constant.
-    `REPORT_MAX_TOKENS` (40000 [PLANNED: #142 — 28000 until #142]),
+    `REPORT_MAX_TOKENS` (40000 [DONE: #142 — 28000 until #142]),
     `REPORT_TIMEOUT` (900 s), #97's cheap first-attempt shape, and
     rule 33's total-failure net are all unchanged.
     The executable pin is `tests/test_empty_report.py`.
@@ -921,7 +921,7 @@ entry whose status and severity are unchanged is wiki-only.
     carries the entire patrol conversation (real-run evidence: ~100k
     tokens in, up to 16k out at the time; the bound was 24k from #97
     (32k from #88 and 64k from #63 before that), 28000 from #101
-    [DONE: #101], and retunes to 40000 [PLANNED: #142 — the #137 soak:
+    [DONE: #101], and retunes to 40000 [DONE: #142 — the #137 soak:
     every failed chunk call exhausted 28000 at 179–281 s] — rule 8b
     [DONE: #88] [DONE: #97]) and
     legitimately runs minutes on
@@ -939,7 +939,7 @@ entry whose status and severity are unchanged is wiki-only.
     constants (not env-configurable): exploration turns keep
     `REQUEST_MAX_TOKENS` (16000 — turns are small), while this pass and
     its repair pass (rule 7a) are bounded at `REPORT_MAX_TOKENS`
-    (40000 [PLANNED: #142 — 28000 until #142]; 24000 until #101
+    (40000 [DONE: #142 — 28000 until #142]; 24000 until #101
     [DONE: #101]). The shape pass must emit
     the entire wiki — ~15 KB of
     markdown — in one structured response, and on a reasoning model the
@@ -1049,7 +1049,7 @@ entry whose status and severity are unchanged is wiki-only.
     change must not carry a classification change through the same gate.
     [DONE: #106 — that deferred item is now specced as rule 7h; nothing
     above moves.]
-    [PLANNED: #142 — the bound retunes 28000 → **40000** after the #137
+    [DONE: #142 — the bound retunes 28000 → **40000** after the #137
     soak, keeping every word of the reasoning-exhaustion rationale above
     and the chunked pass of rule 6a. The evidence: on the first four
     post-#137 patrols (ols-demo-2, `glm-5-3`, post-merge image) every
@@ -1075,12 +1075,12 @@ entry whose status and severity are unchanged is wiki-only.
     leaves the per-call-shape split, the chunked pass, and rule 8a's
     900 s request bound in force.]
 8c. **Per-patrol completion budget** [DONE: #137]. The report pass may
-    spend at most `REPORT_PATROL_TOKENS` (100000 [PLANNED: #142 — 60000
+    spend at most `REPORT_PATROL_TOKENS` (100000 [DONE: #142 — 60000
     until #142]; the issue's 50–100k window) completion tokens per
     patrol, across its head and wiki-chunk calls and their retries. The
     per-call bound (rule 8b) is unchanged. The budget buys the multi-call
     sequence the gateway's ~900 s request window makes necessary.
-    [PLANNED: #142 — the budget retunes 60000 → **100000** after the
+    [DONE: #142 — the budget retunes 60000 → **100000** after the
     #137 soak. The evidence: the first four post-#137 patrols spent
     66,620–82,509 completion tokens each — over the 60000 budget on
     every patrol — and the budget stop fired on 2 of 4, cutting the
@@ -1219,11 +1219,11 @@ entry whose status and severity are unchanged is wiki-only.
 
 | Ticket | Summary |
 |---|---|
-| #142 | The post-#137 soak retune (rules 8b/8c here, ADR 0046): `REPORT_MAX_TOKENS` 28000 → **40000** and `REPORT_PATROL_TOKENS` 60000 → **100000**. See the bullet below for the evidence |
+| ~~#142~~ | ~~The post-#137 soak retune (rules 8b/8c here, ADR 0046): `REPORT_MAX_TOKENS` 28000 → **40000** and `REPORT_PATROL_TOKENS` 60000 → **100000**. See the bullet below for the evidence~~ |
 
-  - **Why:** every failed chunk call exhausted 28000 at 179–281 s — the token bound, not the ~900 s clock — so the window guard restates on the chunked payload's ~100 tok/s measured rate. The four patrols spent 66–83k completion tokens each and the budget stop fired on 2 of 4.
-  - **Acceptance:** a fresh 3–5 patrol soak — chunk calls completing under the bound, the budget stop not firing, the wiki shrinking back under `WIKI_CHAR_BUDGET`. It is not a test.
-  - **Sync:** impl commit also syncs `AGENTS.md`'s test list, the two constant lines, the glossary values, the stale `patrol.py` comments, the `REPORT_MAX_TOKENS` restatements in `wiki-memory.md` (the Working-Set Budget intro and rule 29's output-ceiling arithmetic), and the how/ files (`how/agent-engine.md`, `how/reporting-pipeline.md`, `how/project-structure.md`) that restate the constants
+  - ~~**Why:** every failed chunk call exhausted 28000 at 179–281 s — the token bound, not the ~900 s clock — so the window guard restates on the chunked payload's ~100 tok/s measured rate. The four patrols spent 66–83k completion tokens each and the budget stop fired on 2 of 4.~~
+  - ~~**Acceptance:** a fresh 3–5 patrol soak — chunk calls completing under the bound, the budget stop not firing, the wiki shrinking back under `WIKI_CHAR_BUDGET`. It is not a test.~~
+  - ~~**Sync:** impl commit also syncs `AGENTS.md`'s test list, the two constant lines, the glossary values, the stale `patrol.py` comments, the `REPORT_MAX_TOKENS` restatements in `wiki-memory.md` (the Working-Set Budget intro and rule 29's output-ceiling arithmetic), and the how/ files (`how/agent-engine.md`, `how/reporting-pipeline.md`, `how/project-structure.md`) that restate the constants~~
 | ~~#137~~ | ~~The reporting pass emits chunked (rule 6a): a `ReportHead` call then up to three `WikiChunk` calls over a section plan, with a per-patrol completion budget (rule 8c) — the gateway's ~900 s request window, not the token bound, is the real constraint on reasoning models. Rules 7j and 8c are new; rules 1, 6, 7a, 7b, 7d, 8a carry `[DONE: #137]` amendments; ADR 0045~~ |
 | ~~#138~~ | ~~Rule 7e notes that exploration compaction (`patrol-engine.md` rule 8c) shapes only the model-facing request. This pass still reads the unchanged stored conversation and compacts it as before~~ |
 | ~~#41~~ | ~~The contract carries the runbook pair (`wiki-memory.md` rule 12d, `runbooks.md`): copy a matched index record's `url` into an entry's `runbook:` pair, link only, never inline a body, never fetch~~ |

@@ -180,7 +180,7 @@ redefined here.
   schema returning designated sections of the wiki, the first chunk also the
   frontmatter. The pure `plan_wiki_chunks` fixes the section plan; the pure
   `assemble_wiki` joins the accepted chunks.
-- **Patrol completion budget** — `REPORT_PATROL_TOKENS` (100000 [PLANNED:
+- **Patrol completion budget** — `REPORT_PATROL_TOKENS` (100000 [DONE:
   #142 — was 60000], #137): the
   completion tokens the report pass may spend per patrol across its calls and
   retries. At or above it the pass stops; the findings deliver and the wiki
@@ -205,7 +205,7 @@ redefined here.
   the reporting pass's default
   request, not just its recovery: one `SHAPE_TOOL_KEEP` cap (500 characters)
   for every attempt, the `REPORT_CONTRACT` concision ask, and
-  `REPORT_MAX_TOKENS` 40000 [PLANNED: #142 — was 28000] (12,000 above the
+  `REPORT_MAX_TOKENS` 40000 [DONE: #142 — was 28000] (12,000 above the
   28000 bound every failed chunk call exhausted in the #137 soak, and
   ~400 s of generation at the ~100 output tok/s measured on the chunked
   payload shape — inside the gateway's ~900 s window; still above
