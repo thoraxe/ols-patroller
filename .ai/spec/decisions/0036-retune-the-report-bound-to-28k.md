@@ -2,6 +2,12 @@
 
 Date: 2026-11-10 · Status: proposed
 
+> **Value amended (#142).** The 28000 this record sets — and the 35 tok/s
+> window guard it rests on — are superseded by
+> [0046](0046-retune-the-report-bounds-on-the-137-soak.md): 40000, on the
+> ~100 tok/s measured on the chunked payload shape. This record's retune
+> procedure and its soak requirement stand as written.
+
 > **Deferral resolved (#106).** Design-space option 4 — the empty-wiki reason
 > naming bound truncation — is specced on its own as
 > `what/reporting-notifications.md` rule 7h. Nothing in this record's decision

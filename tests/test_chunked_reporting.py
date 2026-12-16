@@ -2,7 +2,8 @@
 completion budget (#137 spec PR).
 
 The v0.4.1 soak on a reasoning model (`glm-5-3`) measured a 13–17k-token
-reasoning baseline for the reporting payload: `REPORT_MAX_TOKENS` (28000,
+reasoning baseline for the reporting payload: `REPORT_MAX_TOKENS` (40000
+since #142; 28000 at the time,
 #101) must hold the reasoning tokens AND the whole re-emitted wiki, so any
 wiki near the 20,000-character soft budget tips the pass into guaranteed
 truncation — and the 504s at ~901 s show the real cap is the gateway's
@@ -15,7 +16,8 @@ structured-output calls, each inside the existing per-call bounds — a
 `ReportHead` call (findings + notifications) then one to three `WikiChunk`
 calls over the pure `plan_wiki_chunks` section plan, assembled by the pure
 `assemble_wiki` and gated per chunk by the pure `chunk_section_errors`. A
-hard-coded `REPORT_PATROL_TOKENS` (60000) bounds the report pass's total
+hard-coded `REPORT_PATROL_TOKENS` (100000 since #142; 60000 at the
+time) bounds the report pass's total
 completion spend; the stop and any twice-failed chunk land in the rule-7b
 family (findings deliver, wiki unchanged). The repair modes (rules 7a/7d)
 are chunked on the same plan from their own wiki in play and no longer
@@ -37,9 +39,9 @@ from langchain_core.messages import AIMessage
 # ------------------------------------------------------------- constants
 
 def test_chunked_reporting_constants():
-    """Rule 8c (#137): the per-patrol completion budget and the chunk
-    bounds, as specced hard-coded constants."""
-    assert patrol.REPORT_PATROL_TOKENS == 60000
+    """Rule 8c (#137, retuned by #142): the per-patrol completion budget
+    and the chunk bounds, as specced hard-coded constants."""
+    assert patrol.REPORT_PATROL_TOKENS == 100000
     assert patrol.REPORT_CHUNK_CHARS == 10000
     assert patrol.REPORT_WIKI_CHUNKS == 3
 
@@ -282,11 +284,11 @@ def test_head_failure_returns_none(capsys):
     err = capsys.readouterr().err
     assert re.search(r"reporting pass report head attempt 1 failed "
                      r"\(endpoint hung, took \d+ s, in \? out \? tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r"bound 40000 tokens\)", err)
     assert re.search(r"reporting pass report head attempt 2 failed", err)
     # rule 8c: the spend line prints in every outcome, total failure included
     assert re.search(r"\[patrol\] reporting pass spent 0 completion tokens "
-                     r"across 2 calls \(budget 60000\)", err)
+                     r"across 2 calls \(budget 100000\)", err)
 
 
 def test_empty_chunk_is_retried_with_named_corrective():
@@ -415,9 +417,9 @@ def test_budget_stop_ends_the_sequence_and_keeps_the_wiki(capsys):
     wiki = _two_chunk_wiki()
     assert len(patrol.plan_wiki_chunks(wiki)) == 2
     stub = _StubShapeModel([
-        _envelope(_head([_finding()]), 59_000),   # head: 59000 spent
+        _envelope(_head([_finding()]), 99_000),   # head: 99000 spent
         _envelope(_chunk("---\nwiki_version: 1\n---\n\n## Topology\nx"),
-                  2_000)])  # chunk 1: 61000 spent
+                  2_000)])  # chunk 1: 101000 spent
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}],
         budget_cut=False, current_wiki=wiki))
@@ -427,9 +429,9 @@ def test_budget_stop_ends_the_sequence_and_keeps_the_wiki(capsys):
     assert len(stub.prompts) == 2                 # head + chunk 1 only
     err = capsys.readouterr().err
     assert ("[patrol] reporting pass stopped at the patrol completion "
-            "budget (60000 tokens)") in err
-    assert ("[patrol] reporting pass spent 61000 completion tokens across "
-            "2 calls (budget 60000)") in err
+            "budget (100000 tokens)") in err
+    assert ("[patrol] reporting pass spent 101000 completion tokens across "
+            "2 calls (budget 100000)") in err
 
 
 def test_spend_line_prints_on_success(capsys):
@@ -444,4 +446,4 @@ def test_spend_line_prints_on_success(capsys):
     assert result.updated_wiki == GOOD_WIKI
     err = capsys.readouterr().err
     assert ("[patrol] reporting pass spent 9000 completion tokens across "
-            "2 calls (budget 60000)") in err
+            "2 calls (budget 100000)") in err

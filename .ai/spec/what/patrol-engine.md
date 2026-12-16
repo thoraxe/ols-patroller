@@ -312,12 +312,14 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
   env-configurable) [DONE: #138]
 - Engine constants (not configurable): temperature 0.3, completion-token
   bounds — `REQUEST_MAX_TOKENS` 16000 per exploration turn,
-  `REPORT_MAX_TOKENS` 28000 per structured reporting/repair call
-  (`reporting-notifications.md` rule 8b) [DONE: #63 — was a flat
+  `REPORT_MAX_TOKENS` 40000 per structured reporting/repair call
+  (`reporting-notifications.md` rule 8b) [PLANNED: #142 — was 28000;
+  DONE: #63 — was a flat
   `max_tokens` 16000 on the whole client; DONE: #88 lowers the
   reporting bound 64000 → 32000; DONE: #97 lowers it 32000 → 24000;
   DONE: #101 retunes it 24000 → 28000], the report pass's per-patrol
-  completion budget `REPORT_PATROL_TOKENS` 60000 with chunk bounds
+  completion budget `REPORT_PATROL_TOKENS` 100000 [PLANNED: #142 — was
+  60000] with chunk bounds
   `REPORT_CHUNK_CHARS` 10000 and `REPORT_WIKI_CHUNKS` 3
   (`reporting-notifications.md` rule 8c) [DONE: #137], request
   bounds — `REQUEST_TIMEOUT` 300 s per exploration turn, `REPORT_TIMEOUT` 900 s
@@ -338,6 +340,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
+| #142 | The engine-constants line above retunes `REPORT_MAX_TOKENS` **40000** and `REPORT_PATROL_TOKENS` **100000** (`reporting-notifications.md` rules 8b/8c, ADR 0046) after the four-patrol #137 soak — every failed call exhausted 28000 at 179–281 s, the budget stop fired on 2 of 4 patrols, and the wiki grew over budget |
 | ~~#137~~ | ~~The engine-constants line above gains the report pass's per-patrol completion budget `REPORT_PATROL_TOKENS` **60000** and the chunk bounds `REPORT_CHUNK_CHARS` **10000** / `REPORT_WIKI_CHUNKS` **3** (`reporting-notifications.md` rule 8c, ADR 0045). The behavior is `reporting-notifications.md` rules 6a/7j~~ |
 | ~~#138~~ | ~~Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000~~ |
 | ~~#41~~ | ~~The user prompt carries the runbook note when an index is configured (rule 11; `runbooks.md`), and the agent state holds the index as an in-memory file the model reads with `read_file`. No new tool, no tool-surface change~~ |
