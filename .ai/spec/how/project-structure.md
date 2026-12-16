@@ -67,12 +67,14 @@ Module detail:
     7e: 500 characters since #97, 1,500 before; passed by `shape_report` to
     `compact_messages`, for every attempt of every mode — `SHAPE_TOOL_KEEP_RETRY`
     is retired) [DONE: #66] [DONE: #97].
-  - Chunked reporting bounds (rules 6a/8c, #137): `REPORT_PATROL_TOKENS`
-    (the report pass's per-patrol completion budget: 60000, satisfying
-    2 × `REPORT_MAX_TOKENS` ≤ 60000 ≤ 4 × `REPORT_MAX_TOKENS`) plus
+  - Chunked reporting bounds (rules 6a/8c, #137; budget retuned by #142):
+    `REPORT_PATROL_TOKENS`
+    (the report pass's per-patrol completion budget: 100000 since #142,
+    satisfying
+    2 × `REPORT_MAX_TOKENS` ≤ 100000 ≤ 4 × `REPORT_MAX_TOKENS`) plus
     `REPORT_CHUNK_CHARS` (10000) and `REPORT_WIKI_CHUNKS` (3) sizing the
     section plan (10000 < `WIKI_CHAR_BUDGET`, 2 × 10000 ≥ `WIKI_CHAR_BUDGET`);
-    hard-coded, not env-configurable [DONE: #137].
+    hard-coded, not env-configurable [DONE: #137] [DONE: #142].
   - Conversation-growth bounds (rule 8c, #138): `COMPACT_TRIGGER_TOKENS`
     (16,000 approximate tokens), `COMPACT_KEEP_RESULTS` (1),
     `COMPACT_RESULT_CHARS` (1,000), `COMPACT_MAX_RESULTS` (10) — hard-coded,
@@ -455,15 +457,16 @@ Other-path detail:
   repair-still-empty falling to the keep-old-wiki outcome) [DONE: #51]; the #111 plain-prose clause
   pin (the verbatim plain-English clause in `REPORT_CONTRACT` and its absence from `SYSTEM_PROMPT`)
   [DONE: #111]. `test_request_bounds.py` — request-bound unit tests (#49 spec PR): the two bound
-  constants (28000 reporting since #101), the `test_reporting_bound_headroom_and_gateway_window`
-  inequality guard of #101 (headroom over the exhausted 24k bound, and the ~900 s gateway window at
-  the slowest measured throughput), and the `make_model` timeout passthrough [DONE: #49] [DONE: #97]
-  [DONE: #101]. `test_empty_report.py` — empty-report unit tests (#51 spec PR): the report contract's
+  constants (40000 reporting since #142; 28000 from #101), the #142 patrol-budget constant with its
+  two inequality guards, the `test_reporting_bound_headroom_and_gateway_window`
+  inequality guard of #142 (headroom over the exhausted 28k bound, and the ~900 s gateway window at
+  the ~100 tok/s measured on the chunked payload shape), and the `make_model` timeout passthrough [DONE: #49] [DONE: #97]
+  [DONE: #101] [DONE: #142]. `test_empty_report.py` — empty-report unit tests (#51 spec PR): the report contract's
   wiki-required pins and the empty-wiki classification matrix over `shape_report` with a stub
   structured model (named corrective retry, double-empty returns the report, composition and repair
   sharing, generic-retry and zero-findings guards) [DONE: #51]; its #63 `classify_empty_result` matrix
   (default reporting bound, `finish_reason=length`, at/under the bound, garbled metadata) plus #97's
-  reporting default and 20k-floor regression guard, and the attempt-failure log lines' `bound B tokens` field — 28000 since #101 [DONE: #97] [DONE: #101]; the #50 one-event-loop loop-mode run (two
+  reporting default and 20k-floor regression guard, and the attempt-failure log lines' `bound B tokens` field — 40000 since #142 [DONE: #97] [DONE: #101] [DONE: #142]; the #50 one-event-loop loop-mode run (two
   patrols through `main() --loop`, one loop, clean ctrl-c, a failed patrol logged and the loop
   continuing) [DONE: #50]; the #60 wiki-repair mode over `shape_report` (the prompt carries the old
   wiki verbatim plus the observed findings, the minimal-merge ask, the shared empty-wiki retry) [DONE:
@@ -500,7 +503,7 @@ Other-path detail:
   `SHAPE_TOOL_KEEP` constant pin (500 since #97, with the retired retry cap asserted absent), the
   shape-pass prompt compaction (all modes, retry corrective appended after), the `classify_exception`
   matrix (5xx/timeout → `gateway failure (…)`, 4xx/plain keep their string), the elapsed-seconds
-  log-line pin plus #97's `bound` field (28000 since #101), and #97's cheap-first-attempt pins (the
+  log-line pin plus #97's `bound` field (40000 since #142), and #97's cheap-first-attempt pins (the
   contract's concision sentence on every attempt of every mode, and the rebuilt retry at the same
   cap); the total-failure tail wiring (FAILURE notification
 

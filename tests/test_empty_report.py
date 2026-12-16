@@ -30,7 +30,7 @@ empty-result reason classification (#63, rule 7c) is also driven here:
 the pure classifier matrix over fake raw responses, and the per-call
 attempt-failure log lines carrying the classified reason plus (#88,
 rule 7f) the attempt's token counts and (#97) the completion bound it
-ran under — flipped to 28000 by #101.
+ran under — flipped to 28000 by #101, retuned to 40000 by #142.
 
 The bound-truncation qualifier (#106, rule 7h) is driven here too: the
 parsed-empty-chunk reason names the truncation (`empty wiki (truncated at
@@ -231,7 +231,7 @@ def test_classify_empty_result_matrix():
     """Rule 7c: the pure classifier over the raw response — truncated at
     max_tokens (finish_reason 'length', or the completion-token count
     reached the bound) vs no tool call (everything else). The default bound
-    is the reporting one, 28000 since #101."""
+    is the reporting one, 40000 since #142 (28000 from #101)."""
     classify = patrol.classify_empty_result
     # The #63 root cause, verbatim shape: all tokens spent reasoning.
     assert classify(_raw("length", 16_000)) == \
@@ -242,16 +242,16 @@ def test_classify_empty_result_matrix():
         "empty result (truncated at max_tokens)"
     # Under the bound, finished, no tool call emitted.
     assert classify(_raw("stop", 200)) == "empty result (no tool call)"
-    # The bound is a parameter — the reporting bound (28000, #101) is the
+    # The bound is a parameter — the reporting bound (40000, #142) is the
     # default.
-    assert classify(_raw("stop", 28_000)) == \
+    assert classify(_raw("stop", 40_000)) == \
         "empty result (truncated at max_tokens)"
-    assert classify(_raw("stop", 28_000), max_tokens=128_000) == \
+    assert classify(_raw("stop", 40_000), max_tokens=128_000) == \
         "empty result (no tool call)"
     # Just under the retuned default is a *completed* response — the pin that
-    # makes the default bound discriminating (27000 sits above the old 24000
-    # and below the 28000 the #101 retune sets).
-    assert classify(_raw("stop", 27_000)) == "empty result (no tool call)"
+    # makes the default bound discriminating (39000 sits above the old 28000
+    # and below the 40000 the #142 retune sets).
+    assert classify(_raw("stop", 39_000)) == "empty result (no tool call)"
     # The #63 floor is a regression guard, not a magic number: a ~20k
     # completion — #63's observed successful report — is comfortably UNDER
     # the #97/#101 bound, so reasoning exhaustion cannot return.
@@ -267,7 +267,7 @@ def test_head_classifies_the_empty_result_reason(capsys):
     Rule 7f's #88 amendment: the line also carries the raw response's token
     counts; #97 adds the completion bound; #137 labels the call
     `report head`."""
-    stub = _StubShapeModel([_envelope(_raw("length", 28_000)),
+    stub = _StubShapeModel([_envelope(_raw("length", 40_000)),
                             _envelope(_raw("stop", 100))])
     result = _shape(stub)
     assert result is None                      # nothing parsed, twice
@@ -276,15 +276,15 @@ def test_head_classifies_the_empty_result_reason(capsys):
     err = capsys.readouterr().err
     # #66 (rule 7f) flipped the pin to the elapsed suffix; #88 adds the
     # attempt's input/output token counts from the raw response; #97 adds the
-    # bound the attempt ran under (28000 since #101); #137 adds the call label
+    # bound the attempt ran under (40000 since #142); #137 adds the call label
     assert re.search(r"reporting pass report head attempt 1 failed "
                      r"\(empty result \(truncated at max_tokens\)"
-                     r", took \d+ s, in 43500 out 28000 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r", took \d+ s, in 43500 out 40000 tokens, "
+                     r"bound 40000 tokens\)", err)
     assert re.search(r"reporting pass report head attempt 2 failed "
                      r"\(empty result \(no tool call\)"
                      r", took \d+ s, in 43500 out 100 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r"bound 40000 tokens\)", err)
 
 
 def test_parsing_error_keeps_its_message(capsys):
@@ -302,7 +302,7 @@ def test_parsing_error_keeps_its_message(capsys):
     err = capsys.readouterr().err
     assert re.search(r"report head attempt 1 failed \(bad tool args, "
                      r"took \d+ s, "
-                     r"in 43500 out 100 tokens, bound 28000 tokens\)", err)
+                     r"in 43500 out 100 tokens, bound 40000 tokens\)", err)
 
 
 # ------------------------------------------- wiki-repair mode (rule 7d, #60)
@@ -371,12 +371,12 @@ def test_hit_completion_bound_matrix():
     """Rule 7h: one pure predicate decides "reached its completion bound"
     for both reason paths — rule 7c's two signals, no stricter and no
     looser: finish_reason 'length', or the completion count at the bound.
-    The bound is a parameter, defaulting to the reporting one (28000,
+    The bound is a parameter, defaulting to the reporting one (40000,
     #101). A missing raw response is never a truncation."""
     hit = patrol.hit_completion_bound
     assert hit(_raw("length", 100)) is True
-    assert hit(_raw("stop", 28_000)) is True
-    assert hit(_raw("stop", 27_999)) is False
+    assert hit(_raw("stop", 40_000)) is True
+    assert hit(_raw("stop", 39_999)) is False
     # the parameter, not the default, decides
     assert hit(_raw("stop", 16_000), max_tokens=16_000) is True
     assert hit(_raw("stop", 16_000)) is False
@@ -396,15 +396,15 @@ def test_empty_wiki_reason_matrix():
     reason = patrol.empty_wiki_reason
     truncated = "empty wiki (truncated at max_tokens)"
     # the soak shape: completion count at the bound, finish reason 'stop'
-    assert reason(_raw("stop", 28_000)) == truncated
+    assert reason(_raw("stop", 40_000)) == truncated
     # rule 7c's other signal, well under the count
     assert reason(_raw("length", 12_000)) == truncated
     # under the bound: the existing unqualified wording, unchanged
     assert reason(_raw("stop", 9_000)) == "empty wiki"
     # just under the retuned default is a completed attempt — the pin that
-    # makes the default bound discriminating (27000 sits above the old
-    # 24000 and below the 28000 the #101 retune sets)
-    assert reason(_raw("stop", 27_000)) == "empty wiki"
+    # makes the default bound discriminating (39000 sits above the old
+    # 28000 and below the 40000 the #142 retune sets)
+    assert reason(_raw("stop", 39_000)) == "empty wiki"
     # the bound is a parameter, and it is the caller's
     assert reason(_raw("stop", 16_000), max_tokens=16_000) == truncated
     # no raw response to read (directly-parsed result) or no signal in it
@@ -423,7 +423,7 @@ def test_empty_wiki_reason_agrees_with_the_empty_result_reason():
     qualified exactly when rule 7c's classifier calls the same raw
     response truncated."""
     truncated_result = "empty result (truncated at max_tokens)"
-    for raw in (_raw("length", 100), _raw("stop", 28_000), _raw("stop", 27_999),
+    for raw in (_raw("length", 100), _raw("stop", 40_000), _raw("stop", 39_999),
                 _raw("stop", 9_000), _raw("length", 40_000), None,
                 AIMessage(content=""),
                 AIMessage(content="",
@@ -441,7 +441,7 @@ def test_truncated_empty_chunk_attempt_line_names_the_truncation(capsys):
     max_tokens)` — the reason is self-diagnosing from pod logs, with rule
     7f's elapsed, token, and bound fields unchanged."""
     stub = _StubShapeModel([_head(),
-                            _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+                            _envelope(_raw("stop", 40_000), parsed=_chunk("")),
                             _chunk(GOOD_WIKI)])
     result = _shape(stub)
     assert result.updated_wiki == GOOD_WIKI
@@ -449,8 +449,8 @@ def test_truncated_empty_chunk_attempt_line_names_the_truncation(capsys):
     err = capsys.readouterr().err
     assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
                      r"\(empty wiki \(truncated at max_tokens\)"
-                     r", took \d+ s, in 43500 out 28000 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r", took \d+ s, in 43500 out 40000 tokens, "
+                     r"bound 40000 tokens\)", err)
     # the retry corrective is rule 7j's, not rule 7g's ceiling rebuild
     corrective = stub.prompts[2][-1]["content"]
     assert "gateway" not in corrective.lower()
@@ -468,7 +468,7 @@ def test_under_bound_empty_chunk_line_stays_unqualified(capsys):
     err = capsys.readouterr().err
     assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
                      r"\(empty wiki, took \d+ s, "
-                     r"in 43500 out 9000 tokens, bound 28000 tokens\)", err)
+                     r"in 43500 out 9000 tokens, bound 40000 tokens\)", err)
 
 
 def test_truncated_empty_chunk_keeps_the_retry_and_returns_findings(capsys):
@@ -481,7 +481,7 @@ def test_truncated_empty_chunk_keeps_the_retry_and_returns_findings(capsys):
     total-failure leg cannot fire on this reason."""
     stub = _StubShapeModel([
         _head([_finding()]),
-        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _envelope(_raw("stop", 40_000), parsed=_chunk("")),
         _envelope(_raw("length", 12_000), parsed=_chunk(""))])
     result = _shape(stub)
     assert result is not None, "findings are never discarded"
@@ -492,12 +492,12 @@ def test_truncated_empty_chunk_keeps_the_retry_and_returns_findings(capsys):
     err = capsys.readouterr().err
     assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
                      r"\(empty wiki \(truncated at max_tokens\)"
-                     r", took \d+ s, in 43500 out 28000 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r", took \d+ s, in 43500 out 40000 tokens, "
+                     r"bound 40000 tokens\)", err)
     assert re.search(r"reporting pass wiki chunk 1 attempt 2 failed "
                      r"\(empty wiki \(truncated at max_tokens\)"
                      r", took \d+ s, in 43500 out 12000 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r"bound 40000 tokens\)", err)
 
 
 def test_validation_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
@@ -505,7 +505,7 @@ def test_validation_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     rule-7a validation repair qualifies a truncated empty chunk under the
     same rule 7b empty-wiki classification."""
     stub = _StubShapeModel([
-        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _envelope(_raw("stop", 40_000), parsed=_chunk("")),
         _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}],
@@ -519,7 +519,7 @@ def test_wiki_repair_mode_qualifies_a_truncated_empty_chunk(capsys):
     """Rule 7h: the rule-7d wiki-repair mode qualifies it too — same
     construction site, no per-mode wording."""
     stub = _StubShapeModel([
-        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _envelope(_raw("stop", 40_000), parsed=_chunk("")),
         _chunk(GOOD_WIKI)])
     result = asyncio.run(patrol.shape_report(
         stub, [{"role": "user", "content": "patrol transcript"}], budget_cut=False,
@@ -537,7 +537,7 @@ def test_truncated_empty_chunk_then_exception_qualifies_and_returns(capsys):
     counts included."""
     stub = _StubShapeModel([
         _head([_finding()]),
-        _envelope(_raw("stop", 28_000), parsed=_chunk("")),
+        _envelope(_raw("stop", 40_000), parsed=_chunk("")),
         RuntimeError("endpoint hung")])
     result = _shape(stub)
     assert result is not None
@@ -547,8 +547,8 @@ def test_truncated_empty_chunk_then_exception_qualifies_and_returns(capsys):
     err = capsys.readouterr().err
     assert re.search(r"reporting pass wiki chunk 1 attempt 1 failed "
                      r"\(empty wiki \(truncated at max_tokens\)"
-                     r", took \d+ s, in 43500 out 28000 tokens, "
-                     r"bound 28000 tokens\)", err)
+                     r", took \d+ s, in 43500 out 40000 tokens, "
+                     r"bound 40000 tokens\)", err)
     assert re.search(r"reporting pass wiki chunk 1 attempt 2 failed "
                      r"\(endpoint hung, took \d+ s, "
-                     r"in \? out \? tokens, bound 28000 tokens\)", err)
+                     r"in \? out \? tokens, bound 40000 tokens\)", err)

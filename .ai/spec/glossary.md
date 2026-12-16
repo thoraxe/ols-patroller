@@ -180,7 +180,8 @@ redefined here.
   schema returning designated sections of the wiki, the first chunk also the
   frontmatter. The pure `plan_wiki_chunks` fixes the section plan; the pure
   `assemble_wiki` joins the accepted chunks.
-- **Patrol completion budget** — `REPORT_PATROL_TOKENS` (60000, #137): the
+- **Patrol completion budget** — `REPORT_PATROL_TOKENS` (100000 [DONE:
+  #142 — was 60000], #137): the
   completion tokens the report pass may spend per patrol across its calls and
   retries. At or above it the pass stops; the findings deliver and the wiki
   stays unchanged.
@@ -199,13 +200,15 @@ redefined here.
   [DONE: #137 — the retry is per call over the `ReportHead`/`WikiChunk`
   schemas (rule 7j), and the head call's ceiling retry carries no size note
   (rule 6a moves the note to the wiki-chunk calls).]
-- **First-attempt-cheap shape** (#97, ADR 0034; bound retuned by #101, ADR 0036) —
+- **First-attempt-cheap shape** (#97, ADR 0034; bound retuned by #101, ADR
+  0036, and again by #142, ADR 0046) —
   the reporting pass's default
   request, not just its recovery: one `SHAPE_TOOL_KEEP` cap (500 characters)
   for every attempt, the `REPORT_CONTRACT` concision ask, and
-  `REPORT_MAX_TOKENS` 28000 (4000 above the 24000 bound the v0.3.2 soak
-  exhausted, and ~700–800 s of generation at the ~35–40 output tok/s the
-  #97 retry measured — inside the gateway's ~900 s window; still above
+  `REPORT_MAX_TOKENS` 40000 [DONE: #142 — was 28000] (12,000 above the
+  28000 bound every failed chunk call exhausted in the #137 soak, and
+  ~400 s of generation at the ~100 output tok/s measured on the chunked
+  payload shape — inside the gateway's ~900 s window; still above
   #63's ~20k observed completion).
 - **Conversation compaction** [DONE: #138] (`patrol-engine.md` rule 8c) — the
   process-owned shrink of the model-facing exploration request. Above
@@ -329,7 +332,8 @@ redefined here.
   reason names bound truncation; #119: a patrol that fails before its report
   notifies), v0.4.1 runbook references, stage 1 (#41), v0.4.2
   patrol-reliability patch (#138; #137: the reporting pass emits chunked
-  with a per-patrol completion budget), future (#12, #14–#16,
+  with a per-patrol completion budget; #142: the two report bounds
+  retune on the four-patrol soak evidence), future (#12, #14–#16,
   #31, #87, #99, #131–#134). Plans live
   in GitHub issues; #9/#11 were promoted into v0.1 (#9's original dedup scope
   later moved to #35) and #20 slotted into v0.2

@@ -202,10 +202,12 @@ under current policy (clean implementation review + `implementation-complete`):
   pass), the wiki-repair pass carrying no live clause, and the contract's
   three verbatim clauses); and
   `tests/test_request_bounds.py` covers the per-call-shape request-bound
-  contract (#49 and #63, plus #88's lowered reporting bound and #101's
-  28000 bound — retuned from #97's 24000: the two timeout
-  constants, the two completion-token bound constants, the #101
-  headroom/gateway-window inequality guard,
+  contract (#49 and #63, plus #88's lowered reporting bound, #101's 28000
+  bound, and #142's retune of the pair — `REPORT_MAX_TOKENS` 40000,
+  `REPORT_PATROL_TOKENS` 100000 — after the #137 soak: the two timeout
+  constants, the two completion-token bound constants plus the
+  patrol-budget constant, the #142 headroom/gateway-window and
+  patrol-budget inequality guards,
   and the `make_model` timeout + `max_tokens` passthrough);
   `tests/test_notifications.py` covers the apprise multi-sink notification
   contract (#9: the `parse_notify_urls` and `report_notify_type` matrices,
@@ -243,9 +245,10 @@ under current policy (clean implementation review + `implementation-complete`):
   `classify_empty_result` matrix over fake raw responses and the shape
   pass's attempt-failure log lines carrying the classified reasons and
   (#88) the attempt's token counts via the
-  include_raw envelope, with the envelope parsing-error path, plus #101's
-  28000 default — retuned from #97's 24000 (and the 20k-floor regression
-  guard) — and the `bound 28000 tokens` field on every attempt-failure
+  include_raw envelope, with the envelope parsing-error path, plus #142's
+  40000 default — 28000 from #101, retuned from #97's 24000 (and the
+  20k-floor regression guard) — and the `bound 40000 tokens` field on
+  every attempt-failure
   line — and the #106 bound-truncation qualifier of rule 7h: the
   `hit_completion_bound` and `empty_wiki_reason` matrices, the rule-7c
   agreement pin, and the qualified attempt-failure lines across the report,
@@ -268,7 +271,7 @@ under current policy (clean implementation review + `implementation-complete`):
   pinned ceiling corrective before the contract with the size note last — across
   the report, validation-repair, and wiki-repair modes — while the non-gateway
   retry stays append-only at the same 500-char base; the contract's pinned
-  concision ask on every attempt; and the `?` token counts + `bound 28000
+  concision ask on every attempt; and the `?` token counts + `bound 40000
   tokens` field of the exception leg); and
   `tests/test_cost_control.py` covers the cost-control contract (#10:
   the `SOFT_TARGET_TURNS`, `TOKEN_BUDGET`, and `OUT_HEAD`/`OUT_TAIL`

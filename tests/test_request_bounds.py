@@ -28,19 +28,31 @@ clock but the token bound: `out 24000 tokens, bound 24000 tokens` at
 in ~230 s on the same 24000. So the retune is 24000 → 28000: +4000 tokens
 of reasoning-variance headroom over the bound that was actually exhausted,
 and ~700–800 s at the slow ~35–40 tok/s rate — inside the gateway window,
-where 32000 (~800–914 s at that rate) would race it again.
+where 32000 (~800–914 s at that rate) would race it again. Then #142 — the
+#137 soak (chunked pass deployed, glm-5-3): every failed chunk call read
+`out 28000 tokens, bound 28000 tokens` at 179–281 s — the token bound, not
+the ~900 s clock — while the wiki-repair calls that parsed finished at
+15–23k, so the chunk calls need more than 28000. The retune is 28000 →
+40000: +12000 of headroom, ~400 s at the ~100 output tok/s measured on the
+chunked payload shape (the #101 guard's 35 tok/s predates chunking). And
+#142's other half: the per-patrol budget `REPORT_PATROL_TOKENS` retunes
+60000 → 100000 after the four patrols spent 66–83k each and the budget
+stop fired on 2 of 4 (rule 8c).
 
-The contracts (reporting-notifications.md rules 8a + 8b): exploration turns
-keep `REQUEST_TIMEOUT` (300 s) / `REQUEST_MAX_TOKENS` (16000), the
+The contracts (reporting-notifications.md rules 8a + 8b + 8c): exploration
+turns keep `REQUEST_TIMEOUT` (300 s) / `REQUEST_MAX_TOKENS` (16000), the
 structured reporting/repair calls get `REPORT_TIMEOUT` (900 s) /
-`REPORT_MAX_TOKENS` (28000 since #101; 24000 from #97, 32000 from #88).
+`REPORT_MAX_TOKENS` (40000 since #142; 28000 from #101, 24000 from #97,
+32000 from #88), and the report pass's calls together stay inside
+`REPORT_PATROL_TOKENS` (100000 since #142; 60000 from #137).
 Unit pins here: the
-constants, the two inequality guards the retune's ADR 0036 rests on
-(headroom over the bound the v0.3.2 soak exhausted, and the gateway window
-at the slowest measured throughput), and the
+constants, the inequality guards the retune's ADR 0046 rests on
+(headroom over the bound the #137 soak exhausted, and the gateway window
+at the slowest rate measured on the chunked payload shape), and the
 `make_model` passthrough for both bounds; the two-model wiring is pinned by
-the e2e in test_patrol_deepagents.py, and the empty-result reason
-classification (rule 7c) in test_empty_report.py.
+the e2e in test_patrol_deepagents.py, the empty-result reason
+classification (rule 7c) in test_empty_report.py, and the patrol-budget
+surface in test_chunked_reporting.py.
 
 Run: uv run --group dev pytest tests/ -q
 """
@@ -54,34 +66,50 @@ def test_request_bound_constants():
 
 
 def test_token_bound_constants():
-    """Rule 8b (#63, flipped by #88, #97 and again by #101): the two
-    call-shape completion-token bounds, as specced constants — the reporting
-    bound is 28k so a generation finishes inside the gateway's ~900 s window
-    at the slowest measured throughput while keeping headroom over the 24k
-    bound the v0.3.2 soak exhausted."""
+    """Rule 8b (#63, flipped by #88, #97, #101 and again by #142): the two
+    call-shape completion-token bounds, as specced constants — the
+    reporting bound is 40k so a chunked call finishes inside the gateway's
+    ~900 s window at the ~100 tok/s measured on that payload shape, with
+    headroom over the 28000 bound every failed chunk call exhausted in the
+    #137 soak."""
     assert patrol.REQUEST_MAX_TOKENS == 16000
-    assert patrol.REPORT_MAX_TOKENS == 28000
+    assert patrol.REPORT_MAX_TOKENS == 40000
+
+
+def test_patrol_budget_constant():
+    """Rule 8c (#137, retuned by #142): the per-patrol completion budget,
+    as a specced hard-coded constant — the four post-#137 patrols spent
+    66–83k each against 60000 and the budget stop fired on 2 of 4."""
+    assert patrol.REPORT_PATROL_TOKENS == 100000
 
 
 def test_reporting_bound_headroom_and_gateway_window():
-    """Rule 8b's #101 retune rests on two inequalities, not on the literal
-    alone (ADR 0036): the reporting bound must sit ABOVE the bound the #101
-    soak actually exhausted (24000 — a valid report fits under it, so the
-    overshoot was reasoning variance and the retune buys headroom over it)
-    and BELOW the gateway's ~900 s wall clock at the slowest output rate
-    measured on this payload shape (~35–40 output tok/s from the #97 retry
-    — 32000 would be ~800–914 s there, the #88/#97 race returning)."""
-    exhausted_bound = 24_000          # #101 attempt 1: out 24000, bound 24000
-    reasoning_variance_headroom = 4_000
+    """Rule 8b's #142 retune rests on two inequalities, not on the literal
+    alone (ADR 0046): the reporting bound must sit ABOVE the bound the
+    #137 soak actually exhausted (28000 — every failed chunk call spent it
+    at 179–281 s) and BELOW the gateway's ~900 s wall clock at the slowest
+    output rate measured on the chunked payload shape (~100 output tok/s,
+    from 28000 tokens / 179–281 s — #101's 35 tok/s predates the chunked
+    pass)."""
+    exhausted_bound = 28_000           # #137 soak: out 28000, bound 28000
+    reasoning_variance_headroom = 12_000
     gateway_window_seconds = 900
-    slowest_observed_output_tok_s = 35
+    slowest_measured_output_tok_s = 100
 
     # Above the truncation point, plus headroom.
     assert patrol.REPORT_MAX_TOKENS >= exhausted_bound + reasoning_variance_headroom
-    # Inside the window at the slow rate: the more expensive failure is the
-    # 504 (it burns the window AND the retry), not the truncation.
+    # Inside the window at the slow rate measured on this payload shape:
+    # the more expensive failure is the 504 (it burns the window AND the
+    # retry), not the truncation.
     assert patrol.REPORT_MAX_TOKENS <= (
-        gateway_window_seconds * slowest_observed_output_tok_s)
+        gateway_window_seconds * slowest_measured_output_tok_s)
+
+
+def test_patrol_budget_guards():
+    """Rule 8c's #142 retune (ADR 0046): two full-bound calls fit inside
+    the patrol budget and the pass stays inside its 2–4-call window."""
+    assert 2 * patrol.REPORT_MAX_TOKENS <= patrol.REPORT_PATROL_TOKENS
+    assert patrol.REPORT_PATROL_TOKENS <= 4 * patrol.REPORT_MAX_TOKENS
 
 
 def test_make_model_passes_the_request_bound(monkeypatch):
