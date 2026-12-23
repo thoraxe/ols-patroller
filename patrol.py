@@ -201,6 +201,16 @@ OUT_TAIL   = 5_000  # tail chars kept after the truncation marker
 # tool result is more citation than the report contract asks for; the full
 # text stays in the patrol's own transcript (pod logs) and the wiki's prose.
 SHAPE_TOOL_KEEP = 500  # chars of each tool result the shape pass carries
+# Failure-detail body cap (reporting-notifications.md rule 7i's #147
+# amendment): the endpoint's response body is carried on the pre-report
+# failure surfaces (the rule-7i notification, the loop's line, and
+# patrol-engine.md rule 8d's exploration line) capped at this many
+# characters — one line carrying the endpoint's diagnosis, never a dump of
+# the body. Hard-coded, not env-configurable, like the rules-8a/8b bounds:
+# the #147 evidence was a six-day 401 outage that stayed undiagnosed because
+# every surface printed `Error code: 401` while the body said `invalid api
+# key`. Retuning it is a spec change, not a config knob.
+FAILURE_BODY_CHARS = 300  # chars of the endpoint's error body a failure line carries
 CLUSTER_ID = os.environ.get("PATROL_CLUSTER_ID", "local")  # wiki commit identity
 WIKI_REMOTE = os.environ.get("PATROL_WIKI_REMOTE", "")     # optional wiki replication
 # Wiki push bounds (wiki-memory.md rule 4e). Read at call time, not import time,
@@ -1803,6 +1813,84 @@ def classify_exception(exc: BaseException) -> str:
     if (re.search(r"Error code: 5\d\d", text)
             or "timed out" in lowered or "timeout" in lowered):
         return f"gateway failure ({text})"
+    return text
+
+
+def _body_candidate_texts(exc: BaseException) -> list[str]:
+    """Rule 7i's #147 amendment: one exception's body candidates, in order —
+    `body["error"]["message"]`, `body["error"]` as a string,
+    `body["message"]`, `body` as a string, then `response.text` — `body` and
+    `response` read as duck-typed attributes (the SDK's exception types are
+    not importable guarantees, same as `classify_exception`). Unusable
+    shapes (non-dict/non-string body, a response without text) contribute
+    nothing; every read is wrapped so a hostile attribute can never raise."""
+    candidates: list[str] = []
+    try:
+        body = getattr(exc, "body", None)
+        if isinstance(body, dict):
+            error = body.get("error")
+            if isinstance(error, dict) and isinstance(error.get("message"), str):
+                candidates.append(error["message"])
+            elif isinstance(error, str):
+                candidates.append(error)
+            message = body.get("message")
+            if isinstance(message, str):
+                candidates.append(message)
+        elif isinstance(body, str):
+            candidates.append(body)
+    except Exception:  # noqa: BLE001 — never raise off a hostile attribute
+        pass
+    try:
+        response_text = getattr(getattr(exc, "response", None), "text", None)
+        if isinstance(response_text, str):
+            candidates.append(response_text)
+    except Exception:  # noqa: BLE001 — as above
+        pass
+    return candidates
+
+
+def endpoint_error_body(exc: BaseException) -> str:
+    """Rule 7i's #147 amendment: the pure extractor of the endpoint's
+    response body. It walks the exception, then each `__cause__` in its
+    chain; the first candidate that yields a non-empty body wins. The
+    winning text is stripped (whitespace runs collapse to one space, so a
+    multi-line gateway body is one line) and capped at `FAILURE_BODY_CHARS`:
+    a longer text keeps its first 300 characters plus the marker
+    ` [... N more characters]`, `N` the dropped count. Pure — no I/O, no
+    model calls — and it never raises."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for candidate in _body_candidate_texts(current):
+            text = " ".join(candidate.split())
+            if not text:
+                continue  # a whitespace-only candidate reads as absent
+            if len(text) > FAILURE_BODY_CHARS:
+                dropped = len(text) - FAILURE_BODY_CHARS
+                return (text[:FAILURE_BODY_CHARS]
+                        + f" [... {dropped} more characters]")
+            return text
+        current = current.__cause__
+    return ""
+
+
+def failure_detail(exc: BaseException) -> str:
+    """Rule 7i's #147 amendment: the pure failure detail the pre-report
+    failure surfaces carry — `str(exc)`, then ` — ` and the endpoint's body,
+    when a body exists and the string does not already contain it (the
+    containment test compares the collapsed body against the collapsed
+    string; this SDK embeds the JSON body in `str(exc)`, so the wire-level
+    401 never duplicates it). Each whitespace run collapses to one space,
+    so the detail is always one line. Never raises; the re-raise at every
+    surface stays the original exception, never this detail."""
+    try:
+        text = " ".join(str(exc).split())
+    except Exception:  # noqa: BLE001 — a hostile __str__ never raises the detail
+        text = ""
+    body = endpoint_error_body(exc)
+    if body and body not in text:
+        text = f"{text} — {body}" if text else body
     return text
 
 
@@ -3872,8 +3960,10 @@ async def run_patrol(*, kubectl: str, wiki_path: Path, dry: bool, verbose: bool,
 
     Rule 7i (#119, ADR 0040): a patrol that raises before it delivers a report
     or a failure notification is never silent. It makes one FAILURE `notify`
-    call naming the error and then re-raises the same exception unchanged — so
-    `--once` still exits nonzero and loop mode still logs its line and goes on.
+    call naming the failure detail (the #147 amendment — `str(exc)` plus the
+    endpoint's response body, one line, via `failure_detail`) and then re-raises
+    the same exception unchanged — so `--once` still exits nonzero and loop
+    mode still logs its line and goes on.
     The wiki write path stays untouched (no write, no commit, no clock advance):
     rule 33's minimal-write net belongs to a `None` report, not to this leg.
 
@@ -3896,7 +3986,10 @@ async def run_patrol(*, kubectl: str, wiki_path: Path, dry: bool, verbose: bool,
         # (`KeyboardInterrupt` is a BaseException) and is not covered here.
         if not delivered_marker["done"]:
             try:
-                notify([f"patrol failed before the report — {e} (see pod logs)"],
+                # Rule 7i's #147 amendment: <detail> is the failure detail —
+                # `str(exc)` composed with the endpoint's body, one line.
+                notify([f"patrol failed before the report — "
+                        f"{failure_detail(e)} (see pod logs)"],
                        notify_type="FAILURE")
             except Exception as notify_error:  # noqa: BLE001 — never mask `e`
                 print(f"[patrol] note: failure notification could not be "
@@ -4062,6 +4155,18 @@ async def _run_patrol(delivered_marker: dict[str, bool], *, kubectl: str,
         # If the run died between a tool call and its execution, close those calls so
         # the history is valid to feed into the reporting pass.
         _close_dangling(messages)
+    except Exception as e:  # noqa: BLE001 — re-raised below, never swallowed
+        # Rule 8d (#147): the exploration stream's raise is visible from pod
+        # logs as one stderr line naming the failing model call's index and
+        # the failure detail — printed regardless of -q/--quiet, before the
+        # exception propagates to rule 7i's notification. `N` is one plus the
+        # streamed AIMessage count: the first model call is 1, a failure after
+        # one completed turn is 2. The budget cut above and the token cut
+        # below are not failures — no line fires for them.
+        model_calls = 1 + sum(isinstance(m, AIMessage) for m in messages)
+        print(f"[patrol] exploration model call {model_calls} failed "
+              f"({failure_detail(e)})", file=sys.stderr)
+        raise
 
     if token_cut:
         # The token cut shares the step-budget cut's landing exactly (rule 8b):
@@ -4558,8 +4663,11 @@ def main() -> None:
                     try:
                         await patrol_once()
                     except Exception as e:  # noqa: BLE001
-                        print(f"[patrol] patrol failed ({e}); continuing loop",
-                              file=sys.stderr)
+                        # Rule 7i's #147 amendment: the catch site cannot tell a
+                        # pre-delivery raise from a post-delivery one, so every
+                        # failed patrol's line carries the failure detail.
+                        print(f"[patrol] patrol failed ({failure_detail(e)}); "
+                              "continuing loop", file=sys.stderr)
                     time.sleep(args.interval)
 
             try:

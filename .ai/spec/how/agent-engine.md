@@ -13,7 +13,7 @@ gotchas an agent must know before touching this code.
 | `conversation_tokens` | Rule 8c's approximate count: summed message character lengths ÷ 4, system prompt and tool-call arguments excluded [DONE: #138] |
 | `compact_stale_results` | Rule 8c's pure tiered compaction — newest result whole, next nine a head+tail excerpt plus a marker, older ones a one-line note naming the command [DONE: #138] |
 | `ConversationCompactionMiddleware` | Rule 8c's process-owned gate — swaps the model-facing request for its compacted image above `COMPACT_TRIGGER_TOKENS`; the stored conversation is untouched [DONE: #138] |
-| `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119]. Both accept `runbook_records`, the startup-validated index (`runbooks.md` rule 5) [DONE: #41] |
+| `run_patrol` / `_run_patrol` | Builds the agent, streams it, accounts tokens, handles budget cut (step budget and the #10 token soft-stop), invokes the shape pass. `run_patrol` is the rule-7i (#119) wrapper — an exception raised before the patrol delivers a report or a failure notification notifies once (FAILURE) and re-raises unchanged [DONE: #119] [DONE: #147 — the failure detail, below]. Both accept `runbook_records`, the startup-validated index (`runbooks.md` rule 5) [DONE: #41] |
 | `FIXTURES` / `fixture_for` | Dry-cluster substitution inside the tool |
 
 - **`make_model` bounds history** — the request timeout and completion-token
@@ -38,7 +38,9 @@ stream_mode="values")` → per-state
 iteration over new messages (token accounting from `AIMessage.usage_metadata`; per-turn
 previews of reasoning/tool calls/results — on by default, `--quiet` suppresses
 [DONE: #27]) → natural end, `GraphRecursionError`, or the #10 token cut →
-shape pass over the accumulated message list.
+shape pass over the accumulated message list. A raise in the stream is not one
+of those ends: rule 8d's stderr line prints first, then the exception
+propagates to the rule-7i wrapper [DONE: #147].
 
 ## Key Abstractions
 
@@ -99,6 +101,21 @@ shape pass over the accumulated message list.
   call and its execution, synthetic `ToolMessage`s ("ERROR: step budget exhausted;
   command not executed.") close the dangling `AIMessage.tool_calls` so the history is
   valid input for the shape pass.
+- **Visible exploration-call failure (rule 8d, #147):** a raise in the stream
+  prints one stderr line first — `[patrol] exploration model call N failed
+  (<detail>)`, regardless of `-q/--quiet`, `N` one plus the streamed
+  `AIMessage` count (the first call 1, a failure after one completed turn 2)
+  — then re-raises unchanged into the rule-7i wrapper. The detail — the
+  same one the rule-7i notification and the loop's catch line carry — is
+  built by the pure `failure_detail` over `endpoint_error_body`: `str(exc)`
+  composed with the endpoint's response body (duck-typed
+  `body["error"]["message"]` / `body["error"]` / `body["message"]` / `body` /
+  `response.text` candidates walked through `__cause__`, first non-empty
+  wins), whitespace-collapsed to one line, the body capped at
+  `FAILURE_BODY_CHARS` (300) with a ` [... N more characters]` marker, and
+  never duplicated when `str(exc)` already contains it (this SDK embeds the
+  JSON body there). The budget cut and the token cut are not failures —
+  their warnings are unchanged and no line fires.
 - **Verbose streaming detail:** reasoning content previewed at 400 chars, assistant
   content 600, tool results 220; `HumanMessage`s skipped.
 - **GLM specifics:** needed >15 turns even single-node (budget raised 15→30,

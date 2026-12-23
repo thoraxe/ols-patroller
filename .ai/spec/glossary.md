@@ -122,7 +122,7 @@ redefined here.
   pair replaced or dropped (#93, ADR 0033). The digest cadence's durable
   state; never model-trusted, never judged by the validator.
 - **Failure detail** — the enriched error text of the pre-report failure
-  surfaces [PLANNED: #147]: `str(exc)` plus the endpoint's response body
+  surfaces [DONE: #147]: `str(exc)` plus the endpoint's response body
   (`exc.body` / `exc.response`, walked through `__cause__`), one line,
   whitespace-collapsed, the body capped at `FAILURE_BODY_CHARS` (300)
   characters. Built by the pure `failure_detail` over the pure
