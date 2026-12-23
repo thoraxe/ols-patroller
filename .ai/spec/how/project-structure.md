@@ -24,7 +24,7 @@ frontmatter parsing], `apprise>=1.9` [DONE: #9 — multi-sink notifications;
 | shape pass | `shape_report`, `ReportHead`, `WikiChunk`, `plan_wiki_chunks`, `assemble_wiki`, `chunk_section_errors` | Tool-free structured-output pass over the finished conversation, emitting one report across a head call plus wiki-chunk calls (rule 6a, #137), with the wiki repair modes [DONE: #137] |
 | wiki schema | `validate_wiki`, `stamp_wiki`, `frontmatter_patrol_count`, `expire_stale_entries`, `compact_anomaly_log`, `truncate_closed_entries`, `wiki_live_entry_targets`, `stamp_last_notified`, `carry_last_notified`, `wiki_budget_warnings`, `wiki_stats`, `wiki_churn` | Skeleton validation-on-write, frontmatter stamping, expiry, stats, compaction, caps, budget |
 | wiki git | `wiki_branch`, `ensure_wiki_repo`, `write_wiki_atomic`, `commit_wiki`, `push_wiki`, `wiki_history` | Wiki durability: repo init, atomic write, one commit per changing patrol, bounded best-effort push, read-only history |
-| patrol | `run_patrol` / `_run_patrol` | One patrol end-to-end (async). `run_patrol` is the rule-7i (#119) wrapper |
+| patrol | `run_patrol` / `_run_patrol`, `failure_detail`, `endpoint_error_body`, `FAILURE_BODY_CHARS` | One patrol end-to-end (async). `run_patrol` is the rule-7i wrapper — its pre-report failure notification carries the failure detail and `_run_patrol` prints rule 8d's exploration-failure line [DONE: #147] |
 | main | `main`, `one`, `run_wiki_stats`, `run_egress_policy` | CLI parsing + once/loop scheduling + the offline `--wiki-stats` and `--egress-policy` modes |
 
 Module detail:
@@ -270,8 +270,12 @@ Module detail:
 - **patrol**
   - One patrol end-to-end (async). `run_patrol` is the rule-7i (#119) wrapper:
     an exception raised before the patrol delivers a report or a failure
-    notification sends one FAILURE `notify` and re-raises unchanged;
-    `_run_patrol` is the lifecycle below.
+    notification sends one FAILURE `notify` naming the failure detail
+    (#147: `str(exc)` plus the endpoint's response body via the pure
+    `failure_detail` — one line, the body capped at `FAILURE_BODY_CHARS`)
+    and re-raises unchanged; `_run_patrol` prints rule 8d's
+    exploration-failure stderr line before the raise and is the lifecycle
+    below.
 - **main**
   - Loop mode runs every patrol of the process on one process-lifetime event
     loop: a loop coroutine awaits each patrol — try/except per patrol — and
@@ -575,7 +579,9 @@ Other-path detail:
   (a blocking wait is deliberate: the loop has no concurrent work while idle,
   and a blocking sleep is trivially ctrl-c-interruptible); `KeyboardInterrupt`
   stops cleanly. The console surface is pinned: the catch-and-continue line
-  `[patrol] patrol failed (<error>); continuing loop` (stderr) and the stop
+  `[patrol] patrol failed (<detail>); continuing loop` (stderr — `<detail>`
+  the #147 failure detail, the same `failure_detail` the rule-7i
+  notification carries) and the stop
   line `[patrol] stopped.`. `--once` (default) keeps its single `asyncio.run`
   and re-raises patrol failures [DONE: #50 — was a fresh `asyncio.run` per
   patrol inside `one()`, which stranded loop-bound engine state on a closed
@@ -598,9 +604,11 @@ Other-path detail:
   wiki write → commit/push [wiki gate + stamp: DONE: #5].
 - The `run_patrol()` wrapper owns rule 7i (#119, ADR 0040): an exception
   raised before the patrol delivers a report or a failure notification makes
-  one `notify(..., notify_type="FAILURE")` call naming the error and then
-  re-raises the same exception, so `--once` still exits nonzero and loop
-  mode's catch-and-continue line still logs it. The shared `delivered_marker`
+  one `notify(..., notify_type="FAILURE")` call naming the failure detail
+  (#147 — `str(exc)` plus the endpoint's response body, one line, via the
+  pure `failure_detail`) and then re-raises the same exception, so `--once`
+  still exits nonzero and loop mode's catch-and-continue line still logs it
+  carrying the same detail. The shared `delivered_marker`
   dict is set at rule 33's total-failure notification and at rule 16's
   report delivery, so one patrol sends at most one failure notification and
   a post-delivery failure stays log-only. No wiki write, commit, or clock

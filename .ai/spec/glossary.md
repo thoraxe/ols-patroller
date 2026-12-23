@@ -121,6 +121,14 @@ redefined here.
   value restored onto every entry present in both wikis, any model-written
   pair replaced or dropped (#93, ADR 0033). The digest cadence's durable
   state; never model-trusted, never judged by the validator.
+- **Failure detail** — the enriched error text of the pre-report failure
+  surfaces [DONE: #147]: `str(exc)` plus the endpoint's response body
+  (`exc.body` / `exc.response`, walked through `__cause__`), one line,
+  whitespace-collapsed, the body capped at `FAILURE_BODY_CHARS` (300)
+  characters. Built by the pure `failure_detail` over the pure
+  `endpoint_error_body`. Rides rule 7i's message, the loop's line, and
+  `patrol-engine.md` rule 8d's exploration line. The re-raise stays the
+  original exception, never the detail.
 - **Digest** — the periodic reminder notification (#35, `reporting-notifications.md`
   rule 4c): at most one process-authored message per patrol naming standing
   watching entries older than `PATROL_NOTIFY_DIGEST_AFTER` days (default 7)

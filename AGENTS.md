@@ -145,7 +145,15 @@ under current policy (clean implementation review + `implementation-complete`):
   delivering exactly one FAILURE notification naming the error and then
   re-raising with no wiki write, no commit, and no clock advance — plus the
   two boundary guards, the total-failure leg keeping its single message, and
-  a post-delivery failure staying log-only);
+  a post-delivery failure staying log-only — and the failure-detail wiring
+  of #147 (rule 7i's amendment + patrol-engine.md rule 8d): the pre-report
+  failure lines carrying the endpoint's response body composed onto
+  `str(exc)` as one line (the model-construction seam pinning the exact
+  composed line over a body the string does not carry, the wire-level 401
+  keeping its embedded body), the re-raise staying the original exception,
+  and the exploration stream's raise printing one stderr line naming the
+  failing model call's index — `call 1` under `--quiet`, `call 2` after one
+  completed turn);
   `tests/test_wiki_schema.py` covers the
   wiki skeleton schema + validation-on-write contract (#5) plus the
   per-entry recheck-command contract (#6) plus the process-owned-value
@@ -260,8 +268,13 @@ under current policy (clean implementation review + `implementation-complete`):
   `SHAPE_TOOL_KEEP` constant pin (500 since #97, with the retired retry cap
   asserted absent), the shape-pass prompt compaction across all
   modes with the retry corrective appended after, the `classify_exception`
-  matrix over 5xx/timeout vs 4xx/plain, and the elapsed-seconds log-line pin;
-  the total-failure tail wiring — one FAILURE notification with the pinned
+  matrix over 5xx/timeout vs 4xx/plain, and the elapsed-seconds log-line
+  pin; the #147 failure-detail matrices (the `FAILURE_BODY_CHARS` 300 pin,
+  the `endpoint_error_body` matrix — duck-typed `body`/`response` shapes,
+  the `__cause__` walk, whitespace collapse, the cap with its dropped-count
+  marker — and the `failure_detail` matrix — ` — ` composition,
+  containment, one-line collapse, never raising); the total-failure tail
+  wiring — one FAILURE notification with the pinned
   message plus the rule-33 minimal write, fresh-deployment and on-disk legs —
   and the flipped attempt-failure log-line pins land in
   `test_patrol_deepagents.py` and `test_empty_report.py`), plus the

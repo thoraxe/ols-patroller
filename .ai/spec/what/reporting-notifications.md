@@ -842,8 +842,45 @@ entry whose status and severity are unchanged is wiki-only.
     an exception before it delivers a report or a failure notification is
     never silent. It makes one `notify` call with `notify_type="FAILURE"` and
     one message (rules 10–10c). Then it raises the same exception again. The
-    message is verbatim: `patrol failed before the report — <error> (see pod
-    logs)`, where `<error>` is the exception's string.
+    message is verbatim: `patrol failed before the report — <detail> (see pod
+    logs)`, where `<detail>` is the exception's **failure detail**.
+    [DONE: #147 — `<detail>` was the exception's string; the amendment
+    below defines the failure detail.]
+
+    [DONE: #147 — **Failure detail.** The message and the loop's log line
+    carry the endpoint's response body, not only `str(exc)`. The #147
+    evidence: a six-day 401 outage (48 patrols) stayed undiagnosed because
+    every surface printed `Error code: 401` while the body said `invalid
+    api key`. The amendment keeps ADR 0040's order, scope, and
+    one-notification bound.]
+    - **The detail.** The pure `failure_detail(exc) -> str` builds the
+      detail. It is `str(exc)`, then ` — ` and the body, when a body exists
+      and `str(exc)` does not already contain it. The containment test
+      compares the collapsed body against the collapsed string. The detail
+      collapses each whitespace run to one space, so it is always one line.
+      It never raises.
+    - **The body.** The pure `endpoint_error_body(exc) -> str` extracts the
+      body. It walks the exception, then each `__cause__` in its chain; the
+      first candidate that yields a body wins. It never raises and never
+      does I/O. Per candidate, the first non-empty string wins, in order:
+      `body["error"]["message"]`, `body["error"]` as a string,
+      `body["message"]`, `body` as a string, then `response.text` — `body`
+      and `response` read as duck-typed attributes. The extracted text is
+      stripped and capped at `FAILURE_BODY_CHARS` (**300**, hard-coded): a
+      longer text keeps its first 300 characters plus the marker
+      ` [... N more characters]`, `N` the dropped count.
+    - **Surfaces.** The message reads `patrol failed before the report —
+      <detail> (see pod logs)`. The loop's line reads `[patrol] patrol
+      failed (<detail>); continuing loop`. The loop's catch site cannot
+      tell a pre-delivery raise from a post-delivery one, so every failed
+      patrol's line carries the detail; a body-free exception keeps
+      `str(exc)` as its detail. The exploration loop's own line is
+      `patrol-engine.md` rule 8d.
+    - **Unchanged.** The exception is re-raised unchanged, never the detail.
+      Rule 33's message keeps its wording. Rules 7–7h
+      (`classify_exception`, the attempt-failure lines) are untouched: the
+      pass classifies its own attempts. No new configuration surface;
+      `FAILURE_BODY_CHARS` is hard-coded like the rules-8a/8b bounds.
     - **Scope.** The rule covers every step before the patrol delivers a
       report or a failure notification. That is the wiki read, the in-flight
       check, and model and agent construction. It also covers exploration and
@@ -856,9 +893,10 @@ entry whose status and severity are unchanged is wiki-only.
       caller next, unchanged. The rationale is ADR 0040.
     - **The error stays visible.** The patrol never swallows the exception.
       `--once` still exits nonzero with the error. Loop mode still prints its
-      line `[patrol] patrol failed (<error>); continuing loop` and continues
+      line `[patrol] patrol failed (<detail>); continuing loop` and continues
       to the next patrol (`system-overview.md` rule 5;
-      `how/project-structure.md`).
+      `how/project-structure.md`). [DONE: #147 — the line's `<detail>` is
+      the failure detail, amendment above; it was `<error>`.]
     - **One notification per patrol.** One exception delivers one message. A
       patrol that already delivered a failure notification delivers no second
       one. Rule 33's total-failure leg returns `None`, never a raise. The
@@ -1219,6 +1257,7 @@ entry whose status and severity are unchanged is wiki-only.
 
 | Ticket | Summary |
 |---|---|
+| ~~#147~~ | ~~Failure detail on the pre-report failure lines (rule 7i's amendment): the notification and the loop's line carry `str(exc)` plus the endpoint's response body, one line, capped — the pure `failure_detail` + `endpoint_error_body`, hard-coded `FAILURE_BODY_CHARS` 300. Impl commit also syncs `AGENTS.md`'s test list, `how/reporting-pipeline.md`, and `how/project-structure.md`~~ |
 | ~~#142~~ | ~~The post-#137 soak retune (rules 8b/8c here, ADR 0046): `REPORT_MAX_TOKENS` 28000 → **40000** and `REPORT_PATROL_TOKENS` 60000 → **100000**. See the bullet below for the evidence~~ |
 
   - ~~**Why:** every failed chunk call exhausted 28000 at 179–281 s — the token bound, not the ~900 s clock — so the window guard restates on the chunked payload's ~100 tok/s measured rate. The four patrols spent 66–83k completion tokens each and the budget stop fired on 2 of 4.~~
