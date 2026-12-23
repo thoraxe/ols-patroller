@@ -99,6 +99,16 @@ Covers (safety-model.md rules 6b-6c, wiki-memory.md rules 4f and 15-19):
   takes it as well; the total-failure leg keeps its one FAILURE
   notification and gains no second one, even when its minimal write
   raises (three guard tests, green before the implementation)
+- failure-detail wiring of #147 (reporting-notifications.md rule 7i's
+  amendment + patrol-engine.md rule 8d): the pre-report failure surfaces
+  carry the endpoint's response body composed onto `str(exc)` as one line
+  (the model-construction seam pins the exact composed line over a body
+  `str(exc)` does not carry; the wire-level 401 keeps its body — the SDK's
+  own string embeds it — and stays one notification), the re-raise is the
+  original exception, and the exploration stream's raise prints one stderr
+  line naming the failing model call's index — `call 1` under --quiet,
+  `call 2` after one completed turn (the fixture's `agent_error` gains an
+  `after` count)
 - runbook-index wiring of #41 (`runbooks.md` rules 5-6): a configured index
   becomes a rendered in-memory `/runbooks.md` the model reads with its
   existing `read_file` tool, the user prompt carries the runbook note
@@ -161,9 +171,12 @@ class ScriptedEndpoint:
     — so a patrol can be scripted to emit an invalid wiki and then a
     corrected one. Every request body is recorded in `requests`.
 
-    `agent_error=(status, count)` answers the first `count` agent-loop requests
+    `agent_error=(status, count[, after])` answers `count` agent-loop requests
     with that HTTP error status instead (the shape pass is unaffected) — the
     wire-level model failure path of #119, e.g. a `401` from an expired key.
+    `after` (default 0) is the number of successful agent turns served before
+    the error fires (#147): `(401, 1, 1)` lets one turn complete, then fails
+    the second model call.
     """
 
     def __init__(self, turns=(), report=None, on_empty="summary", report_mode="ok",
@@ -174,7 +187,8 @@ class ScriptedEndpoint:
         self.report_mode = report_mode
         self.reports = list(reports) if reports is not None else None
         self.prompt_tokens = prompt_tokens  # #10: fake per-turn input-token usage
-        self.agent_error = agent_error      # #119: (status, remaining)
+        self.agent_error = agent_error      # #119/#147: (status, remaining[, after])
+        self._agent_seen = 0                # #147: successful agent turns served
         self._chunk_idx = 0                 # #137: the served chunk's report
         self.requests: list[dict] = []
 
@@ -202,13 +216,17 @@ class ScriptedEndpoint:
                     self._chunk_idx += 1   # a served chunk consumes its report
             return self._completion(msg, "tool_calls" if self.report_mode != "fail" else "stop",
                                     stream=bool(body.get("stream")))
-        if self.agent_error is not None and self.agent_error[1] > 0:
-            status, remaining = self.agent_error
-            self.agent_error = (status, remaining - 1)
-            return httpx.Response(status, json={
-                "error": {"message": "invalid api key",
-                          "type": "invalid_request_error",
-                          "code": "invalid_api_key"}})
+        if self.agent_error is not None:
+            status, remaining = self.agent_error[:2]
+            after = self.agent_error[2] if len(self.agent_error) > 2 else 0
+            if remaining > 0 and self._agent_seen >= after:
+                self.agent_error = ((status, remaining - 1)
+                                    + tuple(self.agent_error[2:]))
+                return httpx.Response(status, json={
+                    "error": {"message": "invalid api key",
+                              "type": "invalid_request_error",
+                              "code": "invalid_api_key"}})
+        self._agent_seen += 1
         if self.turns:
             msg = self.turns.pop(0)
         elif self.on_empty == "toolcall":
@@ -756,7 +774,10 @@ def test_exploration_exception_notifies_and_the_loop_continues(tmp_path, monkeyp
         f"expected exactly one pre-report failure notification, got {failures!r}")
     assert failures[0].startswith(
         "[patrol] 🔔 NOTIFY: patrol failed before the report — ")
-    assert "401" in failures[0]
+    # #147: the failure detail carries the endpoint's body (the SDK's own
+    # string already embeds the JSON body here — the pin is that the body
+    # text is present and the line stays one line)
+    assert "invalid api key" in failures[0]
     assert failures[0].endswith("(see pod logs)")
     # and it went through notify as a FAILURE — one call for that message
     failure_calls = [(msgs, kind) for msgs, kind in calls
@@ -765,9 +786,17 @@ def test_exploration_exception_notifies_and_the_loop_continues(tmp_path, monkeyp
     assert failure_calls[0][1] == "FAILURE"
     assert len(failure_calls[0][0]) == 1, failure_calls[0][0]
 
-    # the error is still logged — by the loop's unchanged line, which follows
-    # the notification and still lets the loop continue
-    assert "patrol failed (Error code: 401" in captured.err
+    # the error is still logged — by the loop's line carrying the same detail
+    # (#147), which follows the notification and still lets the loop continue
+    loop_line = next(line for line in captured.err.splitlines()
+                     if "patrol failed (" in line and "continuing loop" in line)
+    assert loop_line.startswith("[patrol] patrol failed (Error code: 401")
+    assert "invalid api key" in loop_line
+    # #147 (patrol-engine.md rule 8d): the failing model call names its turn
+    turn_line = next(line for line in captured.err.splitlines()
+                     if "exploration model call" in line)
+    assert turn_line.startswith("[patrol] exploration model call 1 failed (Error code: 401")
+    assert "invalid api key" in turn_line
     assert "continuing loop" in captured.err
     assert len(runs) == 2                     # the loop continued
     assert commit_count(wiki.parent) == 1     # only the healthy patrol wrote
@@ -797,12 +826,93 @@ def test_pre_report_failure_reraises_and_writes_nothing_in_once_mode(
     failures = [line for line in captured.out.splitlines()
                 if "patrol failed before the report — " in line]
     assert len(failures) == 1 and "401" in failures[0]
+    # #147: the failure detail carries the endpoint's body (embedded in the
+    # SDK's own string here), and the notification stays one line
+    assert "invalid api key" in failures[0]
+    # #147 (patrol-engine.md rule 8d): the failing model call names its turn
+    assert ("[patrol] exploration model call 1 failed (Error code: 401"
+            in captured.err)
+    # the re-raise is the SDK's own exception, never the composed detail
+    assert "—" not in str(excinfo.value)
+    assert "invalid api key" in str(excinfo.value)
     # no write, no stamp, no commit, no minimal write
     assert wiki.read_bytes() == before
     assert frontmatter(wiki.read_text(encoding="utf-8"))["patrol_count"] == 9
     assert commit_count(wiki.parent) == 0
     assert "minimal write" not in captured.out
     assert endpoint.shape_requests == []      # the reporting pass never ran
+
+
+def test_model_construction_raise_with_body_pins_the_rich_detail_line(
+        tmp_path, monkeypatch, capsys):
+    """Rule 7i's #147 amendment: when `str(exc)` does not already carry the
+    body — the production shape the issue observed, `Error code: 401` alone —
+    the failure detail composes the string and the body on ONE line. Driven
+    through the model-construction seam (the process raises its own
+    exception); a body with a newline proves the collapse."""
+    (tmp_path / "wiki").mkdir()
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    wiki.write_text(wiki_text("on-disk marker", patrol_count=9),
+                    encoding="utf-8", newline="\n")
+    before = wiki.read_bytes()
+    endpoint = ScriptedEndpoint(report=REPORT)
+
+    def failing_make_model(**kwargs):
+        err = RuntimeError("Error code: 401")
+        err.body = "invalid api key\nquota window exceeded"
+        raise err
+
+    with pytest.raises(RuntimeError, match="Error code: 401") as excinfo:
+        run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                       model_factory=failing_make_model)
+
+    # the re-raise is the original exception, never the composed detail
+    assert str(excinfo.value) == "Error code: 401"
+
+    captured = capsys.readouterr()
+    failures = [line for line in captured.out.splitlines()
+                if "patrol failed before the report — " in line]
+    assert failures == [
+        "[patrol] 🔔 NOTIFY: patrol failed before the report — "
+        "Error code: 401 — invalid api key quota window exceeded (see pod logs)"
+    ], failures
+    assert wiki.read_bytes() == before        # no write, no stamp
+    assert commit_count(wiki.parent) == 0     # no commit
+
+
+def test_exploration_failure_line_names_the_failing_turn(
+        tmp_path, monkeypatch, capsys):
+    """Rule 8d (#147): the exploration stream's raise prints one stderr line
+    naming the failing model call's index, then re-raises. A 401 on the first
+    call reads `call 1` even under --quiet; a 401 after one completed turn
+    reads `call 2` — the issue's undiagnosable pattern (one good turn, then
+    the failure) becomes readable from pod logs."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+
+    # first call fails, quiet mode — the line still prints (rule 8d)
+    endpoint = ScriptedEndpoint(report=REPORT, agent_error=(401, 1))
+    with pytest.raises(Exception, match="401"):
+        run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8", "--quiet")
+    captured = capsys.readouterr()
+    turn_lines = [line for line in captured.err.splitlines()
+                  if "exploration model call" in line]
+    assert len(turn_lines) == 1, turn_lines
+    assert turn_lines[0].startswith(
+        "[patrol] exploration model call 1 failed (Error code: 401")
+    assert "invalid api key" in turn_lines[0]
+
+    # one completed turn, then the second model call fails: call 2
+    endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1], agent_error=(401, 1, 1))
+    with pytest.raises(Exception, match="401"):
+        run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+    captured = capsys.readouterr()
+    turn_lines = [line for line in captured.err.splitlines()
+                  if "exploration model call" in line]
+    assert len(turn_lines) == 1, turn_lines
+    assert turn_lines[0].startswith(
+        "[patrol] exploration model call 2 failed (Error code: 401")
+    assert "invalid api key" in turn_lines[0]
+    assert commit_count(wiki.parent) == 0     # the failed patrol wrote nothing
 
 
 def test_reporting_pass_setup_raise_takes_the_pre_report_leg(

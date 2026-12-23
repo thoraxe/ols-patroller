@@ -44,6 +44,13 @@ a token bound. The contract additions (rules 7f amendment, 7g):
 - the attempt-failure line gains `bound B tokens` (`REPORT_MAX_TOKENS`;
   40000 since #142; 28000 from #101).
 
+#147's follow-up (failure detail on the pre-report failure surfaces,
+# reporting-notifications.md rule 7i's amendment): the pure
+# `endpoint_error_body` / `failure_detail` matrices and the
+# `FAILURE_BODY_CHARS` cap are driven here; the surface wiring (the
+# notification, the loop's line, and patrol-engine.md rule 8d's
+# exploration line) is driven in test_patrol_deepagents.py.
+
 The pure-function matrices and the shape-pass prompt compaction are
 driven here; the total-failure tail wiring (notification + minimal
 write) is driven in test_patrol_deepagents.py.
@@ -343,6 +350,118 @@ def test_classify_exception_matrix():
     assert classify(RuntimeError("Error code: 429 - rate limited")) == \
         "Error code: 429 - rate limited"
     assert classify(ValueError("boom")) == "boom"
+
+
+# ------------------------------------------- failure detail matrix (#147)
+
+class _FakeResponse:
+    def __init__(self, text):
+        self.text = text
+
+
+def test_failure_body_chars_constant():
+    """Rule 7i's #147 amendment: the body cap is hard-coded at 300
+    characters, like the rules-8a/8b bounds — not env-configurable."""
+    assert patrol.FAILURE_BODY_CHARS == 300
+
+
+def test_endpoint_error_body_matrix():
+    """Rule 7i's #147 amendment: the pure body extractor — duck-typed over
+    the SDK's `body`/`response` attributes (the SDK's exception types are
+    not importable guarantees, same as classify_exception), walking the
+    `__cause__` chain, first non-empty candidate wins, whitespace
+    collapsed, capped at FAILURE_BODY_CHARS."""
+    body = patrol.endpoint_error_body
+    # the flattened shape this SDK's APIStatusError carries: body is the
+    # error object itself (no "error" wrapper) — message at the top level
+    e = RuntimeError("Error code: 401")
+    e.body = {"message": "invalid api key", "code": "invalid_api_key"}
+    assert body(e) == "invalid api key"
+    # the wrapped shape: {"error": {"message": ...}}
+    e = RuntimeError("Error code: 401")
+    e.body = {"error": {"message": "invalid api key"}}
+    assert body(e) == "invalid api key"
+    # error as a plain string
+    e = RuntimeError("Error code: 429")
+    e.body = {"error": "quota exceeded"}
+    assert body(e) == "quota exceeded"
+    # body as a bare string (older SDKs, non-JSON bodies)
+    e = RuntimeError("Error code: 401")
+    e.body = "invalid api key"
+    assert body(e) == "invalid api key"
+    # a dict body with no usable field falls through to response.text
+    e = RuntimeError("Error code: 401")
+    e.body = {"oops": "no message"}
+    e.response = _FakeResponse('{"oops":"no message"}')
+    assert body(e) == '{"oops":"no message"}'
+    # response.text alone
+    e = RuntimeError("Error code: 401")
+    e.response = _FakeResponse("invalid api key")
+    assert body(e) == "invalid api key"
+    # the __cause__ walk: a wrapped SDK exception under a higher layer
+    e = RuntimeError("agent step failed")
+    cause = RuntimeError("Error code: 401")
+    cause.body = {"message": "invalid api key"}
+    e.__cause__ = cause
+    assert body(e) == "invalid api key"
+    # whitespace is collapsed: one line, single spaces
+    e = RuntimeError("Error code: 401")
+    e.body = "invalid\n  api\t key\nquota exceeded"
+    assert body(e) == "invalid api key quota exceeded"
+    # whitespace-only body reads as absent
+    e = RuntimeError("Error code: 401")
+    e.body = "   \n  "
+    assert body(e) == ""
+    # nothing anywhere, or unusable attribute types: empty string, never a
+    # raise
+    assert body(RuntimeError("boom")) == ""
+    e = RuntimeError("boom")
+    e.body = 42                      # non-dict, non-string body
+    e.response = object()            # no .text
+    assert body(e) == ""
+
+
+def test_endpoint_error_body_cap():
+    """Rule 7i's #147 amendment: the extracted body is capped at
+    FAILURE_BODY_CHARS, the marker naming the dropped character count —
+    a multi-line gateway body never becomes a multi-line log line."""
+    e = RuntimeError("Error code: 401")
+    e.body = "x" * 400
+    assert patrol.endpoint_error_body(e) == "x" * 300 + " [... 100 more characters]"
+    long_multi = ("line\n" * 100).strip()   # collapses to 499 characters
+    e = RuntimeError("Error code: 401")
+    e.body = long_multi
+    collapsed = " ".join(long_multi.split())
+    assert patrol.endpoint_error_body(e) == \
+        collapsed[:300] + f" [... {len(collapsed) - 300} more characters]"
+
+
+def test_failure_detail_matrix():
+    """Rule 7i's #147 amendment: the detail composes `str(exc)`, ` — `, and
+    the body — only when the body is absent from the string — and collapses
+    whitespace, so the detail is always one line. It never raises."""
+    detail = patrol.failure_detail
+    # the production shape the issue observed: str carries no body, so the
+    # body is appended — the six-day 401 outage would have read its cause
+    # off this one line
+    e = RuntimeError("Error code: 401")
+    e.body = "invalid api key"
+    assert detail(e) == "Error code: 401 — invalid api key"
+    # no body anywhere: the string alone
+    assert detail(RuntimeError("boom")) == "boom"
+    # body already inside the string (this SDK embeds the JSON body in
+    # str(exc)): no duplication — the string IS the detail
+    e = RuntimeError("Error code: 401 - {'error': {'message': 'invalid api key'}}")
+    e.body = {"message": "invalid api key"}
+    assert detail(e) == str(e)
+    # whitespace collapse applies to the whole detail, string included
+    e = RuntimeError("Error code: 401\n")
+    e.body = "invalid\napi key"
+    assert detail(e) == "Error code: 401 — invalid api key"
+    # never raises on odd inputs
+    e = RuntimeError()
+    e.body = None
+    assert detail(e) == ""
 
 
 def test_failure_line_carries_elapsed_and_gateway_reason(capsys):

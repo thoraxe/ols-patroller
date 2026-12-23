@@ -219,6 +219,20 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
     turn, so a 30-turn patrol stays near 375,000 input tokens. An excerpt
     keeps both ends because a log's diagnostic end is its tail (ADR 0027).
     ADR 0044 records the arithmetic.
+8d. **Visible exploration-call failure** [PLANNED: #147]. When the
+    exploration stream raises, the patrol first prints one stderr line,
+    shape verbatim: `[patrol] exploration model call N failed (<detail>)`.
+    Then it re-raises the exception unchanged. The rule-7i notification
+    follows (`reporting-notifications.md` rule 7i).
+    - `N` is one plus the count of streamed `AIMessage`s at the failure.
+      The first model call is 1. A failure after one completed turn is 2.
+      The count reads the messages streamed before the failure.
+    - `<detail>` is the failure detail (`reporting-notifications.md`
+      rule 7i's pure `failure_detail`).
+    - The line prints regardless of `-q/--quiet`. It goes to stderr.
+    - The budget cut (`GraphRecursionError`) and the token cut (rule 8b)
+      are not failures. Their warnings are unchanged and no line fires.
+    - No configuration surface is added.
 9. A patrol ends in one of three ways: the model's summary, the step budget,
    or the token soft-stop (rule 8b, [DONE: #10]). Every path flows through the
    same reporting pass. There is no salvage special-case (asserted by the
@@ -340,6 +354,7 @@ terminates, and what context it is given. Implementation wiring (deepagents) is 
 
 | Ticket | Summary |
 |---|---|
+| #147 | Visible exploration-call failure (rule 8d): the exploration stream's raise prints one stderr line naming the failing model call's index and the failure detail, then re-raises; the detail itself is `reporting-notifications.md` rule 7i's amendment. Impl commit also syncs `AGENTS.md`'s test list and `how/agent-engine.md` |
 | ~~#142~~ | ~~The engine-constants line above retunes `REPORT_MAX_TOKENS` **40000** and `REPORT_PATROL_TOKENS` **100000** (`reporting-notifications.md` rules 8b/8c, ADR 0046) after the four-patrol #137 soak — every failed call exhausted 28000 at 179–281 s, the budget stop fired on 2 of 4 patrols, and the wiki grew over budget~~ |
 | ~~#137~~ | ~~The engine-constants line above gains the report pass's per-patrol completion budget `REPORT_PATROL_TOKENS` **60000** and the chunk bounds `REPORT_CHUNK_CHARS` **10000** / `REPORT_WIKI_CHUNKS` **3** (`reporting-notifications.md` rule 8c, ADR 0045). The behavior is `reporting-notifications.md` rules 6a/7j~~ |
 | ~~#138~~ | ~~Context growth: the rule 8c conversation compaction, the rule 3g log-window teaching, and the rule 13 windowed log fixture. The `PATROL_TOKEN_BUDGET` default stays 500,000~~ |
