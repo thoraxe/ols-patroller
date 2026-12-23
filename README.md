@@ -407,6 +407,19 @@ works with zero git wiring):
    `git@github.com:you/cluster-wiki.git`.
 
 6. Re-apply: `oc apply -k manifests/`.
+7. Verify the wiring survived the apply:
+
+   ```bash
+   oc -n ols-patroller get deploy ols-patroller \
+     -o jsonpath='{.spec.template.spec.containers[0].env[*].name}'
+   ```
+
+   The output must list `GIT_SSH_COMMAND`. Your `patches:` entry lives in
+   your uncommitted `kustomization.yaml` edit, so an apply from a clean
+   checkout (a fresh clone, another machine) silently strips the deploy-key
+   wiring: the patrol keeps running, `PATROL_WIKI_REMOTE` stays set in the
+   Secret, and every push fails with only a stderr warning. Restore your
+   local `patches:` entries before any apply, and verify after it.
 
 The patch mounts the key read-only at `/wiki-deploy-key` (mode `0440` — the
 non-root pod reads it via group-read; the template's comments explain why) and
@@ -574,7 +587,18 @@ is the deployable artifact — so a release is pinned **before** it is tagged.
    `sha-<SHA>` image — a registry-side copy, never a rebuild.
 4. **Apply.** Once the retag has completed, `oc apply -k manifests/` on a
    cluster picks up the release tag (the pod template changes, so the rollout
-   happens on its own).
+   happens on its own). Apply from your operator checkout, never a clean
+   one: your local `patches:` entries (deploy key, storage class) do not
+   exist in a clean checkout, and an apply without them silently resets the
+   Deployment to the base spec — stripping the deploy-key wiring while the
+   patrol keeps running. Restore your local `patches:` entries before the
+   apply, then verify the operator wiring after it:
+
+   ```bash
+   oc -n ols-patroller get deploy ols-patroller \
+     -o jsonpath='{.spec.template.spec.containers[0].env[*].name}'
+   # must list GIT_SSH_COMMAND when the deploy-key wiring is enabled
+   ```
 
 **Never move** a published release tag — no retargeting, no force-update. A
 wrong pin is fixed forward by the next release, and a release that predates

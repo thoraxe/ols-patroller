@@ -7,9 +7,11 @@ These tests pin the public surface of patrol.py's planned wiki-git region:
     commit_wiki(wiki_path, findings, cluster_id) -> bool   # rule 4d
     push_wiki(wiki_dir, remote) -> bool         # rule 4e: bounded best-effort push
     PUSH_ATTEMPTS / PUSH_TIMEOUT / PUSH_BACKOFF # rule 4e constants
+    push_path_warning(remote, ssh_command, in_cluster)  # rule 4e1: self-check
 
 They fail before implementation (AttributeError on the missing symbols) and must
-pass after. Contract: .ai/spec/what/wiki-memory.md rules 4a-4e [PLANNED: #3].
+pass after. Contract: .ai/spec/what/wiki-memory.md rules 4a-4e [PLANNED: #3]
+[push-path self-check: rule 4e1, PLANNED: #148].
 
 Scope note: these tests pin the persistence layer itself. The wiring into
 `main()`/`run_patrol` (repo ensured at startup before the first patrol; write →
@@ -217,3 +219,98 @@ def test_push_constants_are_bounded():
     assert patrol.PUSH_ATTEMPTS == 3
     assert patrol.PUSH_TIMEOUT == 30
     assert patrol.PUSH_BACKOFF == 5
+
+
+# ------------------------------------------- push-path self-check (rule 4e1) [#148]
+
+
+def test_push_path_warning_matrix(tmp_path):
+    """Rule 4e1 (#148): push_path_warning(remote, ssh_command, in_cluster)
+    returns a warning exactly when a configured SSH push path is unusable.
+
+    Fails before implementation (AttributeError on the missing symbol) and
+    must pass after. Contract: .ai/spec/what/wiki-memory.md rule 4e1
+    [PLANNED: #148].
+    """
+    key = (tmp_path / "id_ed25519").as_posix()
+    Path(key).write_text("key", encoding="utf-8")
+    missing = (tmp_path / "missing-key").as_posix()
+    missing2 = (tmp_path / "k2").as_posix()
+
+    scp_remote = "git@github.com:you/cluster-wiki.git"
+    ssh_remote = "ssh://git@github.com/you/cluster-wiki.git"
+    https_remote = "https://github.com/you/cluster-wiki.git"
+    # a relative local path (host-portable: no drive-letter colon, no scheme)
+    local_remote = "local/remote.git"
+
+    tofu = f"ssh -i {key} -o StrictHostKeyChecking=accept-new"
+
+    warn = patrol.push_path_warning
+
+    # no remote: no push, no check — dev/dry runs without a remote stay silent
+    assert warn("", tofu, True) is None
+    assert warn("", "", True) is None
+    # a non-SSH remote never goes through ssh, so GIT_SSH_COMMAND is irrelevant
+    assert warn(https_remote, tofu, True) is None
+    assert warn(https_remote, f"ssh -i {missing}", True) is None
+    # a local path remote (no colon, no scheme) is not an SSH remote
+    assert warn(local_remote, f"ssh -i {missing}", True) is None
+    # a Windows drive-letter path is a local path, not an SSH remote: the
+    # one letter before the colon is a drive letter, not a host
+    assert warn("C:/some/remote.git", f"ssh -i {missing}", True) is None
+    assert warn("C:\\some\\remote.git", f"ssh -i {missing}", True) is None
+    # ssh:// scheme forms are SSH remotes
+    assert warn(ssh_remote, "", True) is not None
+    assert warn(ssh_remote, tofu, False) is None
+
+    # unset GIT_SSH_COMMAND in-cluster: the #148 incident condition — the
+    # container has no ambient key, so every push will fail
+    unset = warn(scp_remote, "", True)
+    assert unset is not None
+    assert "wiki push path unusable" in unset
+    assert "PATROL_WIKI_REMOTE" in unset
+    assert "GIT_SSH_COMMAND" in unset
+    assert "[patrol] WARNING: " in unset
+    assert "\n" not in unset, "the warning is one line (rule 4e1)"
+    # off-cluster an unset command is legitimate: ambient ssh keys
+    assert warn(scp_remote, "", False) is None
+    # a blank (whitespace-only) command counts as unset
+    blank = warn(scp_remote, "   ", True)
+    assert blank is not None and "wiki push path unusable" in blank
+
+    # a readable identity file passes
+    assert warn(scp_remote, tofu, True) is None
+    # a missing identity file warns and names the path
+    missing_warn = warn(scp_remote, f"ssh -i {missing}", True)
+    assert missing_warn is not None
+    assert "wiki push path unusable" in missing_warn
+    assert missing in missing_warn
+    assert "[patrol] WARNING: " in missing_warn
+    assert "\n" not in missing_warn, "the warning is one line (rule 4e1)"
+    # the identity-file leg warns off-cluster too: a named missing file is
+    # broken everywhere
+    off_cluster = warn(scp_remote, f"ssh -i {missing}", False)
+    assert off_cluster is not None and missing in off_cluster
+
+    # the attached -i<path> spelling and -o IdentityFile= (both spellings)
+    # count as named identity files
+    assert warn(scp_remote, f"ssh -i{missing}", True) is not None
+    assert warn(scp_remote, f"ssh -i{key}", True) is None
+    assert warn(scp_remote, f"ssh -o IdentityFile={missing}", True) is not None
+    assert warn(scp_remote, f"ssh -o IdentityFile={key}", True) is None
+    assert warn(scp_remote, f"ssh -oIdentityFile={missing}", True) is not None
+
+    # ssh tries each identity in turn: one readable file is enough
+    assert warn(scp_remote, f"ssh -i {missing} -i {key}", True) is None
+    # none readable: the warning names every checked path
+    all_missing = warn(scp_remote, f"ssh -i {missing} -i {missing2}", True)
+    assert all_missing is not None
+    assert missing in all_missing and missing2 in all_missing
+
+    # a command naming no identity file owns its own key source (agent,
+    # defaults): no check
+    assert warn(scp_remote, "ssh -o StrictHostKeyChecking=accept-new",
+                True) is None
+    # an unparseable command degrades to no warning: the push's own
+    # warnings cover it (rule 4e)
+    assert warn(scp_remote, 'ssh -i "unclosed', True) is None
