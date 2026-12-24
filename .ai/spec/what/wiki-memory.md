@@ -123,6 +123,50 @@ knowledge base of the observed cluster.
     logged. It never fails the patrol or blocks the loop indefinitely. The local
     commit is the source of truth (local-first) [DONE: #3] [DONE: #89 — the
     never-force clause and the divergence clause].
+4e1. **The push-path self-check** [DONE: #148]. When `PATROL_WIKI_REMOTE`
+     names an SSH remote, the process checks the push path at startup. A
+     configured-but-unusable path warns loudly on **stderr**. The check never
+     blocks a patrol and never disables the push (rule 4e's local-first
+     stands). ADR `decisions/0047-warn-dont-block-on-a-broken-push-path.md`
+     records the decision.
+     - The check runs in `main()`, after the offline modes (`--wiki-stats`,
+       `--egress-policy`) and the fatal config checks, before the wiki repo
+       is ensured and the first patrol starts. It runs once per process. The
+       offline modes never run it. A run without a remote never runs it.
+     - The check is the pure `push_path_warning(remote, ssh_command,
+       in_cluster) -> str | None`. It makes no model calls and no network
+       calls. It stats named files only. The caller passes `WIKI_REMOTE` and
+       reads `GIT_SSH_COMMAND` and `KUBERNETES_SERVICE_HOST` from the
+       environment.
+     - The remote is an **SSH remote** when it names no scheme and carries a
+       colon (the scp-like `[user@]host:path` form), or when its scheme is
+       `ssh` or `git+ssh` (the same forms `egress-control.md` rule 4c
+       parses). A remote with another scheme, a local path with no colon,
+       a Windows drive-letter path (one letter before the colon), and an
+       unset remote are not SSH remotes. The check returns `None` for
+       them.
+     - An **in-cluster run** sets `in_cluster` true: a non-empty
+       `KUBERNETES_SERVICE_HOST` (the same signal `egress-control.md` rule
+       7c uses). The container has no ambient ssh key and no known hosts.
+     - `ssh_command` is `GIT_SSH_COMMAND`.
+       - An unset or blank value off-cluster returns `None`. A local run
+         may use ambient ssh keys.
+       - An unset or blank value in-cluster returns a warning. Every push
+         will fail (the #148 incident condition).
+     - A non-blank `ssh_command` names its identity files: each `-i` flag's
+       value and each `-o IdentityFile=` option's value, in the separated
+       and the attached spelling. The command parses with `shlex`
+       (rule 12a's parser). A command naming no identity file returns
+       `None`: the command owns its own key source. An unparseable command
+       returns `None`: the push's own warnings cover it.
+     - The command names at least one identity file. One file that exists
+       and is readable returns `None` (ssh tries each identity in turn). No
+       readable file returns a warning naming every checked path.
+     - Each warning is one stderr line. It begins `[patrol] WARNING: ` and
+       carries the marker `wiki push path unusable`. It names
+       `PATROL_WIKI_REMOTE` or the checked paths. It states that every push
+       will fail. It points at the deploy-key wiring
+       (`in-cluster-deployment.md` rules 16a–16c).
 4f. The wiring of rules 4a–4e into the process is verified end-to-end by the
     fake-model e2e. The repo is ensured at startup via `main()` before the first
     patrol. The patrol tail runs write → commit → push in that order. A
@@ -1422,6 +1466,13 @@ write.
   on the same-named branch (best-effort and bounded, rule 4e; local commit is
   the source of truth). One repo can hold many clusters' wiki branches (rule
   4f1) [DONE: #3] [DONE: #89 — the one-repo, one-branch-per-cluster layout]
+  [DONE: #148 — an SSH-form value triggers the startup push-path
+  self-check (rule 4e1): a warning, never a gate]
+- `GIT_SSH_COMMAND` — read (never consumed) by the startup push-path
+  self-check (rule 4e1) when `PATROL_WIKI_REMOTE` names an SSH remote.
+  In-cluster it arrives from the opt-in deploy-key patch
+  (`in-cluster-deployment.md` rules 16a–16c); consumed by git's ssh during
+  the push [DONE: #148]
 - `WIKI_VERSION` — hard-coded skeleton schema version (1), checked against the
   wiki frontmatter's `wiki_version` (rule 10); not env-configurable
   [DONE: #5]
@@ -1508,6 +1559,7 @@ write.
 
 | Ticket | Summary |
 |---|---|
+| ~~#148~~ | ~~The push-path self-check (rule 4e1, ADR 0047): the pure `push_path_warning` warns on stderr when `PATROL_WIKI_REMOTE` names an SSH remote with an unusable push path — in-cluster with no `GIT_SSH_COMMAND`, or a command whose identity files are all missing or unreadable. Never blocks; the push stays best-effort. Impl commit also syncs `AGENTS.md`'s test list and `how/project-structure.md`~~ |
 | ~~#142~~ | ~~The Working-Set Budget intro's and rule 29's `REPORT_MAX_TOKENS` restatements carry the #142 retune (28000 → 40000, `reporting-notifications.md` rule 8b, ADR 0046). Rationale numbers only — `WIKI_CHAR_BUDGET`, the keep budget, the size note, and `validate_wiki`'s never-judges-length are unchanged~~ |
 | ~~#137~~ | ~~Chunked reporting pass (`reporting-notifications.md` rules 6a/7j/8c, ADR 0045): the repair passes here are chunked over their wiki in play (rules 18/30 amendments) and the size note rides the wiki-chunk calls only (rule 29a's amendment). The wiki half of the issue's interim mitigation — a wiki pruned under `WIKI_CHAR_BUDGET` — is rules 28–29 as they stand, unchanged~~ |
 | ~~#41~~ | ~~Runbook reference on entry metadata lines (rule 12d): an optional, form-judged `runbook: <url>` pair, never fetched; the model-facing halves are `reporting-notifications.md` rule 5 and `runbooks.md`~~ |

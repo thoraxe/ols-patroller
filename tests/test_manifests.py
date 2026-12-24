@@ -11,6 +11,8 @@ wiki persists across pod restarts) is a documented procedure —
 
 Contract: .ai/spec/what/in-cluster-deployment.md [PLANNED: #2]
 [deploy-key wiring: rules 16a-16d, PLANNED: #39]
+[apply hazard + post-apply verification: rules 16c step 7 / 16e / 17 step 6,
+PLANNED: #148]
 [pull policy: rule 8a, PLANNED: #61]
 [storage-class override: rule 5a, PLANNED: #68]
 [release-pinned default + local override: rules 8/8b/17 step 6, PLANNED: #102]
@@ -789,6 +791,46 @@ def test_readme_documents_deploy_key_procedure():
         assert needle in readme, (
             f"the README deploy-key procedure must mention {needle!r} "
             f"(rule 16d, #39)"
+        )
+
+
+def test_readme_documents_apply_hazard_and_post_apply_check():
+    # Rules 16c step 7 / 16e / 17 step 6 (#148): the deploy-key procedure and
+    # the Releasing procedure state the clean-checkout apply hazard and carry
+    # the post-apply verification of the live wiring.
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    deploy = re.search(r"^### Remote wiki replication[^\n]*\n(.*?)(?=^#{2,3} |\Z)",
+                       readme, re.M | re.S)
+    releasing = re.search(r"^## Releasing[^\n]*\n(.*?)(?=^## |\Z)",
+                          readme, re.M | re.S)
+    assert deploy, (
+        "README must carry the deploy-key subsection (rule 16d, #39)"
+    )
+    assert releasing, (
+        "README must carry the Releasing section (rule 19, #102)"
+    )
+    jsonpath = "jsonpath='{.spec.template.spec.containers[0].env[*].name}'"
+    for name, section in (("deploy-key", deploy.group(1)),
+                          ("Releasing", releasing.group(1))):
+        assert jsonpath in section, (
+            f"the README {name} procedure must carry the post-apply "
+            f"verification command (rule 16e, #148)"
+        )
+        assert "GIT_SSH_COMMAND" in section, (
+            f"the README {name} procedure must name GIT_SSH_COMMAND as the "
+            f"verified key (rule 16e, #148)"
+        )
+    for token in ("Verify the wiring survived", "silently strips",
+                  "uncommitted", "Restore your"):
+        assert token in deploy.group(1), (
+            f"the README deploy-key procedure must mention {token!r} "
+            f"(rules 16c step 7/16e, #148)"
+        )
+    for token in ("Apply from your operator checkout", "silently resets",
+                  "Restore your"):
+        assert token in releasing.group(1), (
+            f"the README Releasing procedure must mention {token!r} "
+            f"(rule 17 step 6, #148)"
         )
 
 

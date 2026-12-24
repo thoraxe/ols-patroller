@@ -305,6 +305,13 @@ redefined here.
   optional remote-push wiring (#39) mounts it read-only and points
   `GIT_SSH_COMMAND` at it. Opt-in and local-first: the push stays best-effort
   either way.
+- **Push-path self-check** — the startup warning pass over the wiki
+  replication configuration [DONE: #148]: when `PATROL_WIKI_REMOTE` names
+  an SSH remote, the pure `push_path_warning` verifies the push path is
+  usable — an in-cluster run needs `GIT_SSH_COMMAND`, and the command's
+  identity files must exist and be readable — and warns on stderr when it is
+  not. A warning, never a block: the push stays best-effort and local-first
+  (`wiki-memory.md` rule 4e1, ADR 0047).
 - **Host-portable text I/O** — the project-wide encoding pin (#77, ADR 0029):
   every file and stream the process owns is UTF-8 without a BOM with LF
   newlines, read and written explicitly rather than through the locale. The

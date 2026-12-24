@@ -115,6 +115,12 @@ Covers (safety-model.md rules 6b-6c, wiki-memory.md rules 4f and 15-19):
   (never the index text), the report contract carries the pair clause, and
   the written wiki keeps a `runbook:` pair; with no index there is no note
   and no readable file
+- push-path self-check wiring of #148 (wiki-memory.md rule 4e1): a
+  configured SSH remote with an unusable push path — a `GIT_SSH_COMMAND`
+  naming a missing identity file, or in-cluster with the command unset
+  (the stripped-wiring incident condition) — prints one startup warning,
+  and the patrol still runs and the push still runs; off-cluster, no
+  remote, and the offline modes stay silent
 
 The `--raw` guard refusal is not e2e-covered: it is unit-checked in
 test_kubectl_guard.py (kubectl-guard.md rule 6a, #11).
@@ -2551,3 +2557,142 @@ def test_compaction_trigger_boundary_is_strictly_exceeded(
 def endpoint_tool_text(endpoint):
     """The tool-result text of every agent request, in order."""
     return [endpoint.tool_results(r) for r in endpoint.agent_requests]
+
+
+# ------------------------------------------------- push-path self-check (#148)
+
+
+SCP_REMOTE = "git@example.invalid:you/cluster-wiki.git"
+
+
+def _bounded_push(monkeypatch, tmp_path):
+    """Bound the tail's push over an unresolvable SSH remote: one attempt,
+    one second, no backoff — the startup-warning assertions never wait on a
+    real ssh timeout."""
+    monkeypatch.setattr(patrol, "PUSH_ATTEMPTS", 1)
+    monkeypatch.setattr(patrol, "PUSH_TIMEOUT", 1)
+    monkeypatch.setattr(patrol, "PUSH_BACKOFF", 0)
+
+
+def test_startup_push_path_warning_missing_identity_file(
+        tmp_path, monkeypatch, capsys):
+    """Rule 4e1 (#148): a configured SSH remote whose GIT_SSH_COMMAND names
+    a missing identity file prints the startup warning exactly once; the
+    patrol still runs and the push still runs per its own bounds — the check
+    never disables the push and never blocks the patrol (local-first)."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1],
+                                report=dict(REPORT,
+                                            updated_wiki=wiki_text()))
+    monkeypatch.setenv("GIT_SSH_COMMAND",
+                       f"ssh -i {tmp_path / 'missing-key'} "
+                       "-o StrictHostKeyChecking=accept-new")
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    _bounded_push(monkeypatch, tmp_path)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   wiki_remote=SCP_REMOTE)
+
+    captured = capsys.readouterr()
+    warnings = [ln for ln in captured.err.splitlines()
+                if "wiki push path unusable" in ln]
+    assert len(warnings) == 1, (
+        f"the startup push-path warning must print exactly once, got "
+        f"{captured.err!r}")
+    assert "missing-key" in warnings[0]
+    # the push still ran and failed per its own bounds — never disabled
+    assert "wiki push attempt 1/1 failed" in captured.err
+    # and the patrol completed: the wiki wrote and committed
+    assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")
+    assert commit_count(wiki.parent) == 1
+
+
+def test_startup_push_path_warning_unset_command_in_cluster(
+        tmp_path, monkeypatch, capsys):
+    """Rule 4e1 (#148): the stripped-wiring incident condition — in-cluster
+    (KUBERNETES_SERVICE_HOST set), PATROL_WIKI_REMOTE names an SSH remote and
+    GIT_SSH_COMMAND is unset: one startup warning names both settings, and
+    the patrol still completes (local-first)."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1],
+                                report=dict(REPORT,
+                                            updated_wiki=wiki_text()))
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    _bounded_push(monkeypatch, tmp_path)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   wiki_remote=SCP_REMOTE)
+
+    captured = capsys.readouterr()
+    warnings = [ln for ln in captured.err.splitlines()
+                if "wiki push path unusable" in ln]
+    assert len(warnings) == 1, (
+        f"expected one startup warning, got {captured.err!r}")
+    assert "PATROL_WIKI_REMOTE" in warnings[0]
+    assert "GIT_SSH_COMMAND" in warnings[0]
+    # local-first: the patrol ran to completion — wiki written and committed
+    assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")
+    assert commit_count(wiki.parent) == 1
+
+
+def test_startup_push_path_silent_off_cluster_without_command(
+        tmp_path, monkeypatch, capsys):
+    """Rule 4e1 (#148): off-cluster, an unset GIT_SSH_COMMAND is legitimate
+    (ambient ssh keys) — no startup warning; the patrol runs and only the
+    push's own bounds speak."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1],
+                                report=dict(REPORT,
+                                            updated_wiki=wiki_text()))
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    _bounded_push(monkeypatch, tmp_path)
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8",
+                   wiki_remote=SCP_REMOTE)
+
+    captured = capsys.readouterr()
+    assert "wiki push path unusable" not in captured.err, (
+        "off-cluster, an unset GIT_SSH_COMMAND must not warn (rule 4e1)")
+    assert commit_count(wiki.parent) == 1, "the patrol completed (local-first)"
+
+
+def test_startup_push_path_silent_without_remote(
+        tmp_path, monkeypatch, capsys):
+    """Rule 4e1 (#148): no PATROL_WIKI_REMOTE, no check — even a broken
+    GIT_SSH_COMMAND present in the environment stays silent, so dev and dry
+    runs without a remote are never perturbed."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    endpoint = ScriptedEndpoint(turns=NATURAL_TURNS[:1],
+                                report=dict(REPORT,
+                                            updated_wiki=wiki_text()))
+    monkeypatch.setenv("GIT_SSH_COMMAND",
+                       f"ssh -i {tmp_path / 'missing-key'}")
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+    run_patrol_cli(monkeypatch, endpoint, wiki, "--max-steps", "8")
+
+    captured = capsys.readouterr()
+    assert "wiki push path unusable" not in captured.err, (
+        "no remote means no push-path check (rule 4e1)")
+    assert "e2e wiki marker" in wiki.read_text(encoding="utf-8")
+    assert commit_count(wiki.parent) == 1
+
+
+def test_offline_modes_skip_the_push_path_check(
+        tmp_path, monkeypatch, capsys):
+    """Rule 4e1 (#148): --wiki-stats never runs the push-path check — the
+    offline mode branches before the startup config region; stats print and
+    the process exits 0 with no warning."""
+    wiki = tmp_path / "wiki" / "cluster-wiki.md"
+    wiki.parent.mkdir(parents=True)
+    wiki.write_text(patrol.WIKI_SEED, encoding="utf-8", newline="\n")
+    monkeypatch.setattr(patrol, "WIKI_REMOTE", SCP_REMOTE)
+    monkeypatch.setenv("GIT_SSH_COMMAND",
+                       f"ssh -i {tmp_path / 'missing-key'}")
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+    monkeypatch.setattr(sys, "argv",
+                        ["patrol.py", "--wiki-stats", "--wiki", str(wiki)])
+    patrol.main()
+
+    captured = capsys.readouterr()
+    assert "wiki push path unusable" not in captured.err, (
+        "the offline stats mode must not run the push-path check (rule 4e1)")
+    assert "verification" in captured.out, "stats mode must still print"

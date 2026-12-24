@@ -76,7 +76,13 @@ under current policy (clean implementation review + `implementation-complete`):
   `reporting-notifications.md` rule 9b), so contract tests run under a hostile
   locale to prove the pin.
 - Tests: `uv run --group dev pytest tests/ -q` — `tests/test_wiki_git.py` covers
-  the wiki git persistence contract (#3); `tests/test_wiki_layout.py` covers the
+  the wiki git persistence contract (#3) plus the push-path self-check unit
+  contract of #148 (wiki-memory.md rule 4e1: the `push_path_warning` matrix —
+  the SSH-remote forms against the local/`https`/drive-letter non-remotes, the
+  in-cluster unset-command warning and its off-cluster silence, the separated
+  and attached `-i` and `-o IdentityFile=` spellings, one-readable-is-enough,
+  the all-missing warning naming every checked path, and the no-identity and
+  unparseable no-check legs); `tests/test_wiki_layout.py` covers the
   fleet wiki layout of #89 (the `wiki_branch` slug matrix and its startup config
   error with the offline-mode ordering, init on the cluster branch, adopted-repo
   branch preservation, the same-named push, never-force, divergence without
@@ -153,7 +159,12 @@ under current policy (clean implementation review + `implementation-complete`):
   keeping its embedded body), the re-raise staying the original exception,
   and the exploration stream's raise printing one stderr line naming the
   failing model call's index — `call 1` under `--quiet`, `call 2` after one
-  completed turn);
+  completed turn — and the push-path self-check wiring of #148 (wiki-memory.md
+  rule 4e1): a configured SSH remote with an unusable push path — a
+  `GIT_SSH_COMMAND` naming a missing identity file, or in-cluster with the
+  command unset (the stripped-wiring incident condition) — prints one startup
+  warning with the patrol and the push still running (never a block), while
+  off-cluster, no-remote, and offline-mode legs stay silent);
   `tests/test_wiki_schema.py` covers the
   wiki skeleton schema + validation-on-write contract (#5) plus the
   per-entry recheck-command contract (#6) plus the process-owned-value
@@ -168,7 +179,10 @@ under current policy (clean implementation review + `implementation-complete`):
   default's exact current release tag, the README `Test the latest merge`
   tokens, and the `## Releasing` pin-before-tag order plus the never-move
   rule, and the image-CI side of #102 — the workflow never writes
-  `manifests/`);
+  `manifests/`; and the apply-hazard + post-apply verification procedure of
+  #148 (in-cluster-deployment.md rules 16c step 7, 16e, and 17 step 6): both
+  README procedures carrying the clean-checkout apply hazard, the jsonpath
+  verification command, and `GIT_SSH_COMMAND` as the verified key);
   and `tests/test_wiki_expiry.py`
   covers the stale-entry auto-expiry contract (#7: the `verified_patrol`
   clock matrix and the expiry flip); and `tests/test_wiki_stats.py` covers
