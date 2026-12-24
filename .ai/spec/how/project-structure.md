@@ -23,7 +23,7 @@ frontmatter parsing], `apprise>=1.9` [DONE: #9 — multi-sink notifications;
 | runbook index | `RUNBOOK_INDEX_FILE`, `RUNBOOK_INDEX_MAX_CHARS`, `RUNBOOK_SYMPTOM_KEYS`, `RUNBOOK_NOTE`, `parse_runbook_index`, `render_runbook_index`, `read_runbook_index`, `_runbook_url_error` | The curated offline runbook index (`runbooks.md` rules 1–9, ADR 0043): bounded YAML parsing, the deterministic model-facing render, the startup read, and the url form check shared with rule 12d [DONE: #41] |
 | shape pass | `shape_report`, `ReportHead`, `WikiChunk`, `plan_wiki_chunks`, `assemble_wiki`, `chunk_section_errors` | Tool-free structured-output pass over the finished conversation, emitting one report across a head call plus wiki-chunk calls (rule 6a, #137), with the wiki repair modes [DONE: #137] |
 | wiki schema | `validate_wiki`, `stamp_wiki`, `frontmatter_patrol_count`, `expire_stale_entries`, `compact_anomaly_log`, `truncate_closed_entries`, `wiki_live_entry_targets`, `stamp_last_notified`, `carry_last_notified`, `wiki_budget_warnings`, `wiki_stats`, `wiki_churn` | Skeleton validation-on-write, frontmatter stamping, expiry, stats, compaction, caps, budget |
-| wiki git | `wiki_branch`, `ensure_wiki_repo`, `write_wiki_atomic`, `commit_wiki`, `push_wiki`, `wiki_history` | Wiki durability: repo init, atomic write, one commit per changing patrol, bounded best-effort push, read-only history |
+| wiki git | `wiki_branch`, `ensure_wiki_repo`, `write_wiki_atomic`, `commit_wiki`, `push_wiki`, `push_path_warning`, `wiki_history` | Wiki durability: repo init, atomic write, one commit per changing patrol, bounded best-effort push, the startup push-path self-check, read-only history [DONE: #148] |
 | patrol | `run_patrol` / `_run_patrol`, `failure_detail`, `endpoint_error_body`, `FAILURE_BODY_CHARS` | One patrol end-to-end (async). `run_patrol` is the rule-7i wrapper — its pre-report failure notification carries the failure detail and `_run_patrol` prints rule 8d's exploration-failure line [DONE: #147] |
 | main | `main`, `one`, `run_wiki_stats`, `run_egress_policy` | CLI parsing + once/loop scheduling + the offline `--wiki-stats` and `--egress-policy` modes |
 
@@ -256,6 +256,15 @@ Module detail:
     repo; never inits one.
   - `push_wiki(wiki_dir, remote) -> bool` — False = push gave up; pushes the
     current branch to the same-named remote branch, never force [DONE: #89].
+  - `push_path_warning(remote, ssh_command, in_cluster) -> str | None` — rule
+    4e1: the pure startup push-path self-check over the wiki replication
+    configuration. `PATROL_WIKI_REMOTE` naming an SSH remote (`ssh`/`git+ssh`
+    schemes, the scp-like `[user@]host:path` form) is checked for an unusable
+    push path — in-cluster with an unset or blank `GIT_SSH_COMMAND`, or a
+    command whose named identity files (`-i` values, `-o IdentityFile=`
+    values, shlex-parsed) are all missing or unreadable — returning one
+    warning line for stderr; `None` otherwise. A warning, never a block: the
+    push stays best-effort and local-first [DONE: #148].
   - `wiki_history(wiki_path, window) -> list[str]` — rule 27: the wiki file's
     blobs at the last `window` commits that changed it, oldest→newest; empty
     when no repo, no commits, or any git failure — never a partial window; each
@@ -354,7 +363,10 @@ Other-path detail:
   still separates cells), fence awareness, and the
   README's pinned shape rules) [DONE: #124]
 
-- `test_wiki_git.py` — wiki git persistence unit tests (#3 spec PR)
+- `test_wiki_git.py` — wiki git persistence unit tests (#3 spec PR); plus the
+  push-path self-check matrix of #148 (rule 4e1: `push_path_warning` over SSH
+  remote forms, the in-cluster unset-command leg, the identity-file
+  spellings, and the no-check legs) [DONE: #148]
 
 - `test_wiki_layout.py` — the fleet wiki layout (#89: the `wiki_branch` slug matrix, the startup
   config error and its offline-mode ordering, init on the cluster branch, adopted-repo branch
@@ -363,7 +375,9 @@ Other-path detail:
 
 - `test_container_image.py` — Containerfile/`requirements.txt` static contract tests [DONE: #1].
   `test_manifests.py` (kustomize manifest contract, incl. the deploy-key wiring rules 16a–16d [DONE:
-  #39]; plus #102's exact release-tag default and the README local-override pins [DONE: #102])
+  #39]; plus #102's exact release-tag default and the README local-override pins [DONE: #102]; plus
+  #148's README apply-hazard and post-apply verification procedure pins — rules 16c step 7, 16e,
+  and 17 step 6 [DONE: #148])
 
 - `test_image_ci.py` (post-merge workflow
 
@@ -566,7 +580,12 @@ Other-path detail:
   same slot, before any wiki touch) → `read_runbook_index(Path(args.runbook_index
   or PATROL_RUNBOOK_INDEX))` (rules 1–4: the opt-in index, flag over env, a
   config error that names the setting, the path, and every problem, in the same
-  pre-wiki-touch slot) [DONE: #41] → `configure_kubectl_target` (the private
+  pre-wiki-touch slot) [DONE: #41] → the push-path self-check
+  (`push_path_warning(WIKI_REMOTE, GIT_SSH_COMMAND,
+  KUBERNETES_SERVICE_HOST-set)` — rule 4e1: one stderr warning when the SSH
+  push path is unusable, after the offline modes and the fatal config checks,
+  before the wiki repo is ensured; never blocks) [DONE: #148] →
+  `configure_kubectl_target` (the private
   kubeconfig for the process, removed in a `finally` at exit — including after a
   failed patrol) [DONE: #122] → resolve kubectl →
   `ensure_wiki_repo(wiki_path.parent, branch)` (git backing

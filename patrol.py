@@ -3912,6 +3912,103 @@ def push_wiki(wiki_dir, remote: str) -> bool:
     return False
 
 
+def _ssh_remote(remote: str) -> bool:
+    """Rule 4e1 (#148): is the wiki remote an SSH remote? The `scheme://`
+    forms count only `ssh` and `git+ssh`; the scp-like `[user@]host:path`
+    form (no `://`) counts unless the text before the colon is a single
+    Windows drive letter — the same forms `egress-control.md` rule 4c
+    parses."""
+    if not remote:
+        return False
+    if "://" in remote:
+        return remote.split("://", 1)[0].lower() in ("ssh", "git+ssh")
+    head, sep, _ = remote.partition(":")
+    if not sep:
+        return False  # a local path: no colon, no scheme
+    return not (len(head) == 1 and head.isalpha())  # C:/… is a drive path
+
+
+def _identity_files(ssh_command: str) -> list[str] | None:
+    """Rule 4e1 (#148): the identity files a `GIT_SSH_COMMAND` names — each
+    `-i` flag's value and each `-o IdentityFile=` option's value, in the
+    separated and the attached spelling, parsed with shlex. `None` when the
+    command is unparseable (the push's own warnings cover it); `[]` when it
+    names none (the command owns its own key source — an agent or ssh's
+    defaults)."""
+    try:
+        args = shlex.split(ssh_command)
+    except ValueError:
+        return None
+    identities: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-i":
+            if i + 1 < len(args):
+                identities.append(args[i + 1])
+            i += 2
+        elif arg.startswith("-i") and len(arg) > 2:
+            identities.append(arg[2:])
+            i += 1
+        elif arg == "-o":
+            if i + 1 < len(args) and args[i + 1].startswith("IdentityFile="):
+                identities.append(args[i + 1][len("IdentityFile="):])
+            i += 2
+        elif arg.startswith("-o") and len(arg) > 2:
+            option = arg[2:]
+            if option.startswith("IdentityFile="):
+                identities.append(option[len("IdentityFile="):])
+            i += 1
+        else:
+            i += 1
+    return identities
+
+
+def push_path_warning(remote: str, ssh_command: str,
+                      in_cluster: bool) -> str | None:
+    """Rule 4e1 (#148, ADR 0047): the pure startup self-check over the wiki
+    push path. Returns one warning line when `PATROL_WIKI_REMOTE` names an SSH
+    remote whose push path is unusable, `None` otherwise — a warning, never a
+    block: the push stays best-effort and local-first (rule 4e). No model
+    calls, no network calls; named files are stat'ed only.
+
+    - No remote, or a non-SSH remote (another scheme, a local path, a
+      Windows drive-letter path) → `None`: no push through ssh, or no push
+      at all.
+    - An unset or blank `ssh_command` warns only in-cluster — off-cluster an
+      ambient ssh key is legitimate. In-cluster it is the #148 incident
+      condition: the container has no ambient key, so every push will fail.
+    - A command naming no identity file → `None` (it owns its own key
+      source); an unparseable command → `None` (the push's own warnings
+      cover it).
+    - One existing, readable identity file → `None` (ssh tries each
+      identity in turn); none readable → a warning naming every checked
+      path — broken everywhere, off-cluster included.
+    """
+    if not _ssh_remote(remote):
+        return None
+    command = (ssh_command or "").strip()
+    if not command:
+        if not in_cluster:
+            return None
+        return ("[patrol] WARNING: wiki push path unusable — PATROL_WIKI_REMOTE "
+                f"names the SSH remote {remote} but GIT_SSH_COMMAND is unset "
+                "in-cluster (no ambient ssh key or known hosts), so every wiki "
+                "push will fail; see the deploy-key wiring "
+                "(in-cluster-deployment.md rules 16a–16c)")
+    identities = _identity_files(command)
+    if not identities:
+        return None  # None (unparseable) and [] (no named key) both pass
+    for path in identities:
+        if os.access(path, os.R_OK):
+            return None  # one readable identity is enough: ssh tries each
+    return ("[patrol] WARNING: wiki push path unusable — none of the identity "
+            "files GIT_SSH_COMMAND names is readable ("
+            + ", ".join(identities)
+            + "), so every wiki push will fail; see the deploy-key wiring "
+              "(in-cluster-deployment.md rules 16a–16c)")
+
+
 def wiki_history(wiki_path, window: int) -> list[str]:
     """Rule 27 (#8): the wiki file's blobs at the last `window` commits that
     changed it, oldest→newest — the churn series.
@@ -4621,6 +4718,17 @@ def main() -> None:
         if runbook_records:
             print(f"[patrol] runbook index: {len(runbook_records)} records "
                   f"from {runbook_path}")
+
+    # Rule 4e1 (#148, ADR 0047): the push-path self-check — a warning, never
+    # a gate. It runs after the offline modes and the fatal config checks
+    # (neither needs a push path) and before the wiki repo is ensured and the
+    # first patrol starts, once per process: the wiring it checks (env,
+    # mounts) is fixed at pod start and cannot change under a running pod.
+    push_warning = push_path_warning(
+        WIKI_REMOTE, os.environ.get("GIT_SSH_COMMAND", ""),
+        bool(os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()))
+    if push_warning:
+        print(push_warning, file=sys.stderr)
 
     # Rule 12c (#122): one private temporary kubeconfig for every kubectl call
     # of this process, removed at exit — including after a failed patrol.

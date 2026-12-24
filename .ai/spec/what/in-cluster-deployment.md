@@ -261,7 +261,7 @@ layer 3 (RBAC boundary) real, and what the CI-published image
     is consumed by git's ssh during the push — `patrol.py` passes the process
     env through to git unchanged, and the push needs no patrol code. The
     startup self-check reads the variable and consumes nothing
-    (`wiki-memory.md` rule 4e1) [PLANNED: #148]. The `0440` is
+    (`wiki-memory.md` rule 4e1) [DONE: #148]. The `0440` is
     load-bearing under the SCC (stated in the template's comments): secret
     volume files mount `root:root` with the volume's `defaultMode`, and the
     pod runs as an arbitrary UID whose primary GID is 0 (the image's
@@ -295,14 +295,14 @@ layer 3 (RBAC boundary) real, and what the CI-published image
     6. `oc apply -k manifests/` [DONE: #39];
     7. after **any** later apply, verify the wiring survived (rule 16e):
        the live Deployment must still list `GIT_SSH_COMMAND`
-       [PLANNED: #148].
+       [DONE: #148].
 16d. `README.md`'s in-cluster deployment section (a `## Deploy in-cluster`
     heading with a `### Remote wiki replication (optional)` subsection)
     documents the procedure end-to-end and self-sufficiently — an operator
     can enable replication from the README plus the committed templates
     alone, with no reference to `.ai/spec/` [DONE: #39].
 16e. **Operator wiring survives only in the operator's checkout**
-     [PLANNED: #148]. The `patches:` entries (rules 16c and 5a) live in the
+     [DONE: #148]. The `patches:` entries (rules 16c and 5a) live in the
      operator's uncommitted `kustomization.yaml` edit. An
      `oc apply -k manifests/` from a checkout without those edits silently
      resets the Deployment to the base spec. The apply strips the
@@ -358,7 +358,7 @@ layer 3 (RBAC boundary) real, and what the CI-published image
        never reuses the node's cached tag] [DONE: #102];
        apply from the operator's checkout, never a clean one: restore the
        local `patches:` entries first (rule 16e) and verify the operator
-       wiring after the apply [PLANNED: #148];
+       wiring after the apply [DONE: #148];
     7. optional, with the deploy-key wiring enabled (rule 16c): the next
        patrol's push lands — the remote's copy of the wiki advances one
        commit. Verify in the git host's web view (the patrol pushes to the
@@ -402,7 +402,7 @@ layer 3 (RBAC boundary) real, and what the CI-published image
   resource [DONE: #34] (`egress-control.md`)
 - `GIT_SSH_COMMAND` — literal env added by the opt-in patch; consumed by
   git's ssh, not by `patrol.py` (rule 16a) [DONE: #39]
-  [PLANNED: #148 — the startup push-path self-check reads it
+  [DONE: #148 — the startup push-path self-check reads it
   (`wiki-memory.md` rule 4e1) and never consumes it]
 - `.github/workflows/image.yml` — the CI that publishes the deployed image
   and retags published `v*` releases onto the matching `sha-<SHA>` image
@@ -444,7 +444,7 @@ layer 3 (RBAC boundary) real, and what the CI-published image
 
 | Ticket | Summary |
 |---|---|
-| #148 | The apply hazard and its verification (rules 16c step 7, 16e, and 17 step 6's amendment): operator `patches:` wiring lives only in the operator's uncommitted `kustomization.yaml` edit, an apply from a clean checkout silently strips it, and the procedures verify the live wiring after every apply. The application-layer backstop is `wiki-memory.md` rule 4e1 (ADR 0047). Impl commit also syncs `AGENTS.md`'s test list |
+| ~~#148~~ | ~~The apply hazard and its verification (rules 16c step 7, 16e, and 17 step 6's amendment): operator `patches:` wiring lives only in the operator's uncommitted `kustomization.yaml` edit, an apply from a clean checkout silently strips it, and the procedures verify the live wiring after every apply. The application-layer backstop is `wiki-memory.md` rule 4e1 (ADR 0047). Impl commit also syncs `AGENTS.md`'s test list~~ |
 | ~~#89~~ | ~~`PATROL_CLUSTER_ID` must be a slug, because it is the cluster-branch ref component (rule 10's amendment; behavior is `wiki-memory.md` rules 4a1/4f1, ADR 0039). The manifest comment names the rule. The `/wiki` mount, `--wiki /wiki/cluster-wiki.md`, the PVC, and the one-document constraint do not change. The impl commit flips the rule-10 marker once implemented and syncs `README.md`'s operator procedure~~ |
 | ~~#102~~ | The manifests default to the **current release tag**, not `:main` |
 | ~~#122~~ | ~~Optional remote-target env (`kubectl-guard.md` rules 12a–12e, ADR 0041): the operator adds `PATROL_API_SERVER` and `PATROL_API_TOKEN` to the existing Secret; `envFrom` carries them. `secret.yaml.example` is unchanged. The RBAC binding must exist on the target. Impl commit syncs `README.md` and `AGENTS.md`'s test list~~ |

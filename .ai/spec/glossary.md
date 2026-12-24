@@ -306,7 +306,7 @@ redefined here.
   `GIT_SSH_COMMAND` at it. Opt-in and local-first: the push stays best-effort
   either way.
 - **Push-path self-check** — the startup warning pass over the wiki
-  replication configuration [PLANNED: #148]: when `PATROL_WIKI_REMOTE` names
+  replication configuration [DONE: #148]: when `PATROL_WIKI_REMOTE` names
   an SSH remote, the pure `push_path_warning` verifies the push path is
   usable — an in-cluster run needs `GIT_SSH_COMMAND`, and the command's
   identity files must exist and be readable — and warns on stderr when it is
